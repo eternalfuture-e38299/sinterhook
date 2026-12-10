@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// P10.0: the machine identity of a signature is stable under signedness and
+// pointer-shape changes, while struct size/align and float width stay distinct.
+module sinterhook_signature_norm
+
+import std
+import sinterhook.sig
+
+fun main(): i64 {
+    val a = Sig(RetKind.Int, ABI_AAPCS64)
+    a.addScalar(ARG_I32)
+    val b = Sig(RetKind.Int, ABI_AAPCS64)
+    b.addScalar(ARG_U32)
+    var same32 = 0
+    if a.sigKey() == b.sigKey() { same32 = 1 }
+    println("norm-i32-u32=" + same32)
+
+    val c = Sig(RetKind.Int, ABI_AAPCS64)
+    c.addScalar(ARG_I64)
+    val d = Sig(RetKind.Int, ABI_AAPCS64)
+    d.addScalar(ARG_U64)
+    var same64 = 0
+    if c.sigKey() == d.sigKey() { same64 = 1 }
+    println("norm-i64-u64=" + same64)
+
+    // Every pointer shape is one Ptr, but Ptr is not I64.
+    val p1 = Sig(RetKind.Int, ABI_AAPCS64)
+    p1.addScalar(ARG_PTR)
+    val p2 = Sig(RetKind.Int, ABI_AAPCS64)
+    p2.addScalar(ARG_I64)
+    var ptrI64 = 0
+    if p1.sigKey() == p2.sigKey() { ptrI64 = 1 }
+    println("ptr-vs-i64=" + ptrI64)
+
+    // Float width selects a register class; it is not a signedness variant.
+    val f1 = Sig(RetKind.Int, ABI_AAPCS64)
+    f1.addScalar(ARG_F32)
+    val f2 = Sig(RetKind.Int, ABI_AAPCS64)
+    f2.addScalar(ARG_F64)
+    var ff = 0
+    if f1.sigKey() == f2.sigKey() { ff = 1 }
+    println("f32-vs-f64=" + ff)
+
+    // Struct identity depends on size and align, not on a field list.
+    val s1 = Sig(RetKind.Int, ABI_AAPCS64)
+    s1.addStruct(16, 8)
+    val s2 = Sig(RetKind.Int, ABI_AAPCS64)
+    s2.addStruct(16, 4)
+    var alignDiff = 0
+    if s1.sigKey() != s2.sigKey() { alignDiff = 1 }
+    println("struct-align-differs=" + alignDiff)
+
+    val s3 = Sig(RetKind.Int, ABI_AAPCS64)
+    s3.addStruct(8, 8)
+    var sizeDiff = 0
+    if s1.sigKey() != s3.sigKey() { sizeDiff = 1 }
+    println("struct-size-differs=" + sizeDiff)
+
+    // Vararg is terminal and only the fixed prefix is counted.
+    val v = Sig(RetKind.Void, ABI_AAPCS64)
+    v.addScalar(ARG_I32)
+    v.addScalar(ARG_F64)
+    v.addVararg()
+    var variadic = 0
+    if v.isVariadic() { variadic = 1 }
+    println("variadic=" + variadic)
+    println("fixed=" + v.fixedCount())
+
+    // A by-value struct return carries size and alignment into the key.
+    val r = Sig(RetKind.Void, ABI_AAPCS64)
+    r.setRetStruct(24, 8)
+    println("ret-struct=" + r.retCode())
+    ret 0
+}

@@ -1,0 +1,23 @@
+before=6 seen=5
+unhook-before=1
+after-unhook=6
+after=16
+after-layered=26
+after-thunk-same=1
+unhook-after2=1
+unhook-after=1
+around=12
+unhook-around=1
+around-skip=99
+unhook-around2=1
+cond=6
+unhook-cond=1
+cond-skip=0
+unhook-cond2=1
+pipeline=6 hits=2
+pipeline-thunk-same=1
+unhook-p2=1
+unhook-p1=1
+onion=8
+unhook-o2=1
+unhook-o1=1

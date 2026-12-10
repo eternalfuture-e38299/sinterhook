@@ -1,0 +1,13 @@
+[package]
+name = "sinterhook_many"
+version = "0.1.0"
+entry = "src/main.sinter"
+features = ["full", "hook"]
+
+[dependencies]
+std = { version = "1.8.0", source = "path:../../../packages/std" }
+sinterhook = { version = "0.1.0", source = "path:../../.." }
+
+[build]
+opt = 2
+cstd = "c17"

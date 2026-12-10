@@ -1,0 +1,9 @@
+elf-nonzero=true
+same=true
+contains=true
+base-nonzero=true
+resolved-nonzero=true
+via=fallback
+macho-unsupported=true
+pe-unsupported=true
+wasm-unsupported=true

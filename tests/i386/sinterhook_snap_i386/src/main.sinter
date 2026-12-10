@@ -1,0 +1,90 @@
+module sinterhook_snap_i386
+
+import std
+import sinterhook
+import sinterhook.forms
+import sinterhook.sig
+import sinterhook.backend.slot
+
+embed C {
+#include <stdint.h>
+
+extern int64_t sh_snap_arg(void*, int64_t);
+extern int64_t sh_snap_call_orig(void*);
+
+__attribute__((noinline)) int sh_cdecl3(int a, int b, int c) {
+    volatile int v = a + b + c;
+    return v;
+}
+
+__attribute__((noinline)) int sh_cdecl5(int a, int b, int c, int d, int e) {
+    volatile int v = a + b + c + d + e;
+    return v;
+}
+
+static inline uintptr_t sh_get_esp(void) {
+    uintptr_t v;
+    __asm__ volatile("movl %%esp, %0" : "=r"(v));
+    return v;
+}
+
+int64_t sh_cdecl3_call(void) { return sh_cdecl3(1, 2, 3); }
+int64_t sh_cdecl5_call(void) { return sh_cdecl5(1, 2, 3, 4, 5); }
+
+int64_t sh_cdecl3_many(void) {
+    uintptr_t a = sh_get_esp();
+    int64_t t = 0;
+    for (int i = 0; i < 1000; i++) t += sh_cdecl3(1, 2, 3);
+    uintptr_t b = sh_get_esp();
+    return (a == b) ? 1 : 0;
+}
+
+int64_t sh_cdecl3_replace(void* p) {
+    int64_t a = sh_snap_arg(p, 0);
+    int64_t b = sh_snap_arg(p, 1);
+    int64_t c = sh_snap_arg(p, 2);
+    if (a != 1 || b != 2 || c != 3) return -1;
+    return sh_snap_call_orig(p) + 100;
+}
+
+int64_t sh_cdecl3_addr(void) { return (int64_t)(uintptr_t)&sh_cdecl3; }
+int64_t sh_cdecl5_addr(void) { return (int64_t)(uintptr_t)&sh_cdecl5; }
+}
+
+bind C fun sh_cdecl3_call(): i64
+bind C fun sh_cdecl5_call(): i64
+bind C fun sh_cdecl3_many(): i64
+bind C fun sh_cdecl3_addr(): i64
+bind C fun sh_cdecl5_addr(): i64
+
+fun sig3(): Sig {
+    val s = Sig(RetKind.Int, ABI_CDECL)
+    s.addArg(ARG_I32)
+    s.addArg(ARG_I32)
+    s.addArg(ARG_I32)
+    ret s
+}
+
+fun sig5(): Sig {
+    val s = Sig(RetKind.Int, ABI_CDECL)
+    s.addArg(ARG_I32)
+    s.addArg(ARG_I32)
+    s.addArg(ARG_I32)
+    s.addArg(ARG_I32)
+    s.addArg(ARG_I32)
+    ret s
+}
+
+fun main(): void {
+    val id3 = hookAroundSnap(sh_cdecl3_addr() as cfnptr, sh_cdecl3_replace as cfnptr, sig3())
+    println("cdecl3=" + sh_cdecl3_call())
+    println("many=" + sh_cdecl3_many())
+    println("unhook3=" + unhookForm(id3))
+    println("after3=" + sh_cdecl3_call())
+    println("many2=" + sh_cdecl3_many())
+
+    val id5 = hookAroundSnap(sh_cdecl5_addr() as cfnptr, sh_cdecl3_replace as cfnptr, sig5())
+    println("cdecl5=" + sh_cdecl5_call())
+    println("unhook5=" + unhookForm(id5))
+    println("after5=" + sh_cdecl5_call())
+}

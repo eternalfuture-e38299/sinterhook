@@ -1,0 +1,21 @@
+module sinterhook_resolve_macho_qemu
+
+import std
+import sinterhook.resolve.macho
+
+fun tf(b: bool): str {
+    if b { ret "true" }
+    ret "false"
+}
+
+fun main(): void {
+    val lib = "/usr/lib/libSystem.B.dylib"
+    val slide = machoSlide(lib)
+    println("slide-nonzero=" + tf(slide != 0))
+    if slide == 0 { println("QEMU_NO_ASLR") }
+
+    val p = machoLookup(lib, "_free", "")
+    println("free-nonzero=" + tf(p != 0))
+    println("free-in-text=" + tf(machoAddrInText(lib, p)))
+    println("free-in-module=" + tf(machoContains(p)))
+}

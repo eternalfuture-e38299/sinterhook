@@ -1,0 +1,47 @@
+module sinterhook_pltgot_callorig
+
+import std
+import std.process.exec
+import sinterhook
+import sinterhook.core
+import sinterhook.resolve
+
+var hits = 0
+var expectedPid: i64 = 0
+
+fun first(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    hits = hits + 1
+    val r = ctx.callOrig()
+    if r == expectedPid { println("callOrig=ok") }
+    ret hookContinue()
+}
+
+fun second(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    hits = hits + 1
+    val r = ctx.callOrig()
+    if r == expectedPid { println("callOrig=ok") }
+    ret hookContinue()
+}
+
+fun main(): void {
+    expectedPid = processId()
+    val pidFn = resolveSymbol("", "getpid", "").addr as cfnptr
+
+    val eng = HookEngine("getpid", pidFn, HookMechanism.PltGot)
+    eng.before(0, first)
+    eng.before(1, second)
+    print("got-slot=")
+    println(eng.gotSlot != 0)
+
+    val gotPid = processId()
+    print("intercepted=")
+    println(hits == 2)
+    print("pid-match=")
+    println(gotPid == expectedPid)
+
+    eng.release()
+    val hitsAfter = hits
+    val restoredPid = processId()
+    print("restored=")
+    println(hits == hitsAfter && restoredPid == expectedPid)
+}

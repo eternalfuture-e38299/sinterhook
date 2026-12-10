@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// Platform API fallback resolution: dlsym / GetProcAddress only.
+// This path never loads a library; it only looks at already-loaded modules.
+
+module sinterhook.resolve.fallback
+
+import std
+import std.string
+
+embed C {
+#include <stdint.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+
+void* sh_fallback_lookup(const char* lib, const char* sym) {
+    HMODULE h = NULL;
+    if (lib && *lib) h = GetModuleHandleA(lib);
+    if (!h) h = GetModuleHandleA(NULL);
+    if (!h) return NULL;
+    return (void*)GetProcAddress(h, sym);
+}
+
+const char* sh_fallback_status(void) { return "E_HOOK_RESOLVE"; }
+#else
+#include <dlfcn.h>
+
+void* sh_fallback_lookup(const char* lib, const char* sym) {
+    (void)lib;
+    void* p = dlsym(RTLD_DEFAULT, sym);
+    if (!p) p = dlsym(RTLD_NEXT, sym);
+    return p;
+}
+
+const char* sh_fallback_status(void) { return "E_HOOK_RESOLVE"; }
+#endif
+}
+
+bind C fun sh_fallback_lookup(lib: cstr, sym: cstr): ptr
+bind C fun sh_fallback_status(): cstr
+
+/// Resolve through the platform's dynamic loader.  Returns 0 when not found.
+pub fun fallbackLookup(lib: str, sym: str): i64 =>
+    sh_fallback_lookup(lib.toCStr(), sym.toCStr()) as i64
+
+/// Last fallback status code, or "" after a hit.
+pub fun fallbackStatus(): str =>
+    fromCStr(sh_fallback_status())

@@ -1,0 +1,12 @@
+cdecl3=6
+esp3=1
+sum3=6000
+drift3=1
+cdecl5=15
+esp5=1
+sum5=15000
+drift5=1
+stdcall3=6
+esp-std=1
+this-sum=102
+esp-this=1

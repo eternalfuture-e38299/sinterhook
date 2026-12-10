@@ -1,0 +1,5 @@
+warning[W_HOOK_DUP]: duplicate hook body on target; keeping both registrations
+warning[W_HOOK_ORDER]: same form and priority on target; using registration sequence
+cb
+cb
+warn-call=10

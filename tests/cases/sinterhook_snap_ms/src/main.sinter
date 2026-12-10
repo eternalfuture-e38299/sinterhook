@@ -1,0 +1,91 @@
+module sinterhook_snap_ms
+
+import std
+import sinterhook
+import sinterhook.forms
+import sinterhook.sig
+import sinterhook.backend.slot
+
+// Microsoft x64 register assignment is position based: argument i uses the
+// i-th register of its class (RCX/RDX/R8/R9, XMM0-3).  The generic orig call
+// can only reproduce patterns that match its fixed prototype, so this case
+// covers all-integer and all-double signatures; mixed signatures need the
+// per-signature thunk generation that is not implemented yet.
+embed C {
+#include <stdint.h>
+extern int64_t sh_snap_arg(void*, int64_t);
+extern void sh_snap_set_arg(void*, int64_t, int64_t);
+extern double sh_snap_arg_d(void*, int64_t);
+extern void sh_snap_set_arg_d(void*, int64_t, double);
+extern void sh_snap_set_fret(void*, double);
+extern int64_t sh_snap_call_orig(void*);
+extern double sh_snap_call_orig_d(void*);
+
+__attribute__((noinline, ms_abi)) int64_t sh_ms_add(int64_t a, int64_t b) {
+    volatile int64_t v = a * 10 + b;
+    return v;
+}
+
+int64_t sh_ms_replace(void* p) {
+    int64_t a = sh_snap_arg(p, 0);
+    int64_t b = sh_snap_arg(p, 1);
+    sh_snap_set_arg(p, 0, a + 1);
+    sh_snap_set_arg(p, 1, b + 2);
+    int64_t r = sh_snap_call_orig(p);
+    return r + 100;
+}
+
+__attribute__((noinline, ms_abi)) double sh_msd_target(double x) {
+    volatile double v = x * 2.0;
+    return v;
+}
+
+int64_t sh_msd_replace(void* p) {
+    double x = sh_snap_arg_d(p, 0);
+    sh_snap_set_arg_d(p, 0, x + 1.0);
+    double r = sh_snap_call_orig_d(p);
+    sh_snap_set_fret(p, r + 0.25);
+    return 0;
+}
+
+int64_t sh_ms_add_addr(void) { return (int64_t)(uintptr_t)&sh_ms_add; }
+int64_t sh_msd_target_addr(void) { return (int64_t)(uintptr_t)&sh_msd_target; }
+int64_t sh_ms_add_call(void) { return sh_ms_add(3, 4); }
+int64_t sh_msd_check(int64_t hooked) {
+    double r = sh_msd_target(1.5);
+    if (hooked) return r == 5.25 ? 1 : 0;
+    return r == 3.0 ? 1 : 0;
+}
+}
+
+bind C fun sh_ms_add_addr(): i64
+bind C fun sh_msd_target_addr(): i64
+bind C fun sh_ms_add_call(): i64
+bind C fun sh_msd_check(hooked: i64): i64
+
+fun sigMsInt(): Sig {
+    val s = Sig(RetKind.Int, ABI_MICROSOFT_X64)
+    s.addArg(ARG_I64)
+    s.addArg(ARG_I64)
+    ret s
+}
+
+fun sigMsd(): Sig {
+    val s = Sig(RetKind.Float, ABI_MICROSOFT_X64)
+    s.addArg(ARG_F64)
+    ret s
+}
+
+fun main(): void {
+    val t = sh_ms_add_addr() as cfnptr
+    val id = hookAroundSnap(t, sh_ms_replace as cfnptr, sigMsInt())
+    println("ms=" + sh_ms_add_call())
+    println("ms-unhook=" + unhookForm(id))
+    println("ms-after=" + sh_ms_add_call())
+
+    val td = sh_msd_target_addr() as cfnptr
+    val idd = hookAroundSnap(td, sh_msd_replace as cfnptr, sigMsd())
+    println("msd=" + sh_msd_check(1))
+    println("msd-unhook=" + unhookForm(idd))
+    println("msd-after=" + sh_msd_check(0))
+}

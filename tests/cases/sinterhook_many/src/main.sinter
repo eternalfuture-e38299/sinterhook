@@ -1,0 +1,30 @@
+module sinterhook_many
+
+import std
+import sinterhook
+
+var hits: i64 = 0
+fun target(x: i64): i64 => x + 1
+fun body(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    hits = hits + 1
+    ret hookContinue()
+}
+
+fun main(): void {
+    val eng = HookEngine("many", target as i64 as cfnptr, HookMechanism.Virtual)
+    var i = 0
+    var last = 0
+    while i < 100 {
+        last = eng.add(HookForm.Before, i, body, HookPropagation.ShortCircuit)
+        i = i + 1
+    }
+    println("registered=" + eng.size())
+    println("ret=" + eng.call(1, 0, 0, 0))
+    println("hits=" + hits)
+    eng.remove(last)
+    println("after-remove=" + eng.size())
+    hits = 0
+    eng.call(1, 0, 0, 0)
+    println("hits2=" + hits)
+    eng.release()
+}

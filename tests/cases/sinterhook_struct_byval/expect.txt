@@ -1,0 +1,12 @@
+triple-a=1
+triple-b=1
+triple-c=1
+triple-unhook=1
+triple-after-a=1
+triple-after-b=1
+triple-after-c=1
+hfa-x=1
+hfa-y=1
+hfa-unhook=1
+hfa-after-x=1
+hfa-after-y=1

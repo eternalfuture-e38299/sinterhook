@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// Signature descriptors and typed accessors.
+//
+// A `Sig` is a value-level description used at registration time and inside
+// hook bodies.  It never reaches the trampoline: the backend keeps one entry
+// per target regardless of signature, and signedness never creates a new
+// instance.
+module sinterhook.sig
+
+import std
+import sinterhook.core
+
+/// One argument position.
+pub enum ArgKind {
+    Int
+    Ptr
+    Float
+    Vec
+    StructByVal
+    Vararg
+}
+
+/// Return shape.
+pub enum RetKind {
+    Int
+    Float
+    StructByPtr
+    StructByVal
+    Void
+}
+
+fun retCodeOf(r: RetKind): i64 {
+    if r == RetKind.Int { ret 0 }
+    if r == RetKind.Float { ret 1 }
+    if r == RetKind.StructByPtr { ret 2 }
+    if r == RetKind.StructByVal { ret 4 }
+    ret 3
+}
+
+/// Stable argument-kind codes.  `Sig` stores codes so it does not need a
+/// generic `List<ArgKind>` instantiation across modules.
+pub const ARG_INT: i64 = 0
+pub const ARG_PTR: i64 = 1
+pub const ARG_FLOAT: i64 = 2
+pub const ARG_VEC: i64 = 3
+pub const ARG_STRUCT: i64 = 4
+pub const ARG_VARARG: i64 = 5
+
+// P10.0 scalar codes.  Signed and unsigned variants are distinct *source*
+// types but normalize to one machine type, so they never create a second
+// thunk.  F32/F64 carry a register class, not a width-based identity.
+pub const ARG_I8: i64 = 10
+pub const ARG_I16: i64 = 11
+pub const ARG_I32: i64 = 12
+pub const ARG_I64: i64 = 13
+pub const ARG_U8: i64 = 14
+pub const ARG_U16: i64 = 15
+pub const ARG_U32: i64 = 16
+pub const ARG_U64: i64 = 17
+pub const ARG_F32: i64 = 18
+pub const ARG_F64: i64 = 19
+
+/// Machine identity of a source type: signedness is erased, every pointer
+/// shape collapses to `Ptr`, floats keep their register class.
+pub fun machineCode(code: i64): i64 {
+    if code == ARG_U8 { ret ARG_I8 }
+    if code == ARG_U16 { ret ARG_I16 }
+    if code == ARG_U32 { ret ARG_I32 }
+    if code == ARG_U64 { ret ARG_I64 }
+    ret code
+}
+
+/// True when the normalized type travels in the integer/pointer group.
+pub fun isIntGroup(code: i64): bool {
+    val m = machineCode(code)
+    if m == ARG_FLOAT || m == ARG_F32 || m == ARG_F64 || m == ARG_VEC { ret false }
+    ret true
+}
+
+fun mixKey(h: i64, v: i64): i64 {
+    val x = (h ^ (v & 0xFFFFFFFF)) & 0xFFFFFFFF
+    ret ((x * 16777619) & 0xFFFFFFFF)
+}
+
+pub const ABI_SYSV: i64 = 0
+pub const ABI_MICROSOFT_X64: i64 = 1
+pub const ABI_AAPCS64: i64 = 2
+pub const ABI_AAPCS: i64 = 3
+pub const ABI_AAPCS_VFP: i64 = 4
+pub const ABI_THISCALL: i64 = 5
+pub const ABI_CDECL: i64 = 6
+pub const ABI_STDCALL: i64 = 7
+pub const ABI_UNKNOWN: i64 = 8
+
+fun argKindOf(code: i64): ArgKind {
+    if code == 0 { ret ArgKind.Int }
+    if code == 1 { ret ArgKind.Ptr }
+    if code == 2 { ret ArgKind.Float }
+    if code == 3 { ret ArgKind.Vec }
+    if code == 4 { ret ArgKind.StructByVal }
+    ret ArgKind.Vararg
+}
+
+/// Value-level signature.  `structSizes` mirrors argument positions for
+/// StructByVal (0 elsewhere); `retSize` is the by-value return size.
+fun abiCodeOf(a: Abi): i64 {
+    if a == Abi.SysV { ret 0 }
+    if a == Abi.MicrosoftX64 { ret 1 }
+    if a == Abi.Aapcs64 { ret 2 }
+    if a == Abi.Aapcs { ret 3 }
+    if a == Abi.AapcsVfp { ret 4 }
+    if a == Abi.Thiscall { ret 5 }
+    if a == Abi.Cdecl { ret 6 }
+    if a == Abi.Stdcall { ret 7 }
+    ret 8
+}
+
+fun abiOf(code: i64): Abi {
+    if code == 0 { ret Abi.SysV }
+    if code == 1 { ret Abi.MicrosoftX64 }
+    if code == 2 { ret Abi.Aapcs64 }
+    if code == 3 { ret Abi.Aapcs }
+    if code == 4 { ret Abi.AapcsVfp }
+    if code == 5 { ret Abi.Thiscall }
+    if code == 6 { ret Abi.Cdecl }
+    if code == 7 { ret Abi.Stdcall }
+    ret Abi.Unknown
+}
+
+pub class Sig {
+    pub var ret: RetKind
+    pub var argCodes: List<i64>
+    pub var abiCode: i64
+    pub var structSizes: List<i64>
+    pub var structAligns: List<i64>
+    pub var retSize: i64
+    pub var retAlign: i64
+
+    Sig(ret: RetKind, abiSpecCode: i64) {
+        self.ret = ret
+        self.argCodes = List<i64>()
+        self.abiCode = abiSpecCode
+        self.structSizes = List<i64>()
+        self.structAligns = List<i64>()
+        self.retSize = 0
+        self.retAlign = 0
+    }
+
+    /// Append one argument.  A Vararg marker is terminal: nothing may follow.
+    pub fun addArg(code: i64): void {
+        if self.isVariadic() {
+            throw "error[E_HOOK_UNSUPPORTED_API]: variadic marker must be the last argument"
+        }
+        self.argCodes.add(code)
+        self.structSizes.add(0)
+        self.structAligns.add(0)
+    }
+
+    pub fun addScalar(code: i64): void { self.addArg(code) }
+
+    /// By-value aggregate: size and alignment are mandatory, field layout is
+    /// optional (debug/printing only) and never affects register assignment.
+    pub fun addStruct(size: i64, align: i64): void {
+        if size <= 0 || align <= 0 {
+            throw "error[E_HOOK_UNSUPPORTED_API]: struct argument needs size and alignment"
+        }
+        self.addArg(ARG_STRUCT)
+        val i = self.argCodes.size() - 1
+        self.structSizes.set(i, size)
+        self.structAligns.set(i, align)
+    }
+
+    pub fun addVararg(): void { self.addArg(ARG_VARARG) }
+
+    pub fun argCount(): i64 => self.argCodes.size()
+
+    pub fun argAt(i: i64): ArgKind => argKindOf(self.argCodes.get(i))
+
+    pub fun abiKind(): Abi => abiOf(self.abiCode)
+
+    pub fun setStructSize(i: i64, size: i64): void {
+        self.structSizes.set(i, size)
+    }
+
+    pub fun structSizeAt(i: i64): i64 => self.structSizes.get(i)
+
+    pub fun structAlignAt(i: i64): i64 => self.structAligns.get(i)
+
+    pub fun argCodeAt(i: i64): i64 => self.argCodes.get(i)
+
+    pub fun retCode(): i64 => retCodeOf(self.ret)
+
+    pub fun setRetStruct(size: i64, align: i64): void {
+        self.retSize = size
+        self.retAlign = align
+        self.ret = RetKind.StructByVal
+    }
+
+    /// Stable identity of the *machine* signature: signedness is erased and
+    /// struct layout participates through size/align.  Equal keys may share
+    /// one generated thunk.
+    pub fun sigKey(): i64 {
+        var h = 2166136261
+        h = mixKey(h, self.abiCode)
+        h = mixKey(h, retCodeOf(self.ret))
+        h = mixKey(h, self.retSize)
+        h = mixKey(h, self.retAlign)
+        var i = 0
+        while i < self.argCodes.size() {
+            h = mixKey(h, machineCode(self.argCodes.get(i)))
+            h = mixKey(h, self.structSizes.get(i))
+            h = mixKey(h, self.structAligns.get(i))
+            i = i + 1
+        }
+        ret h
+    }
+
+    pub fun isVariadic(): bool {
+        var i = 0
+        while i < self.argCodes.size() {
+            if self.argCodes.get(i) == ARG_VARARG { ret true }
+            i = i + 1
+        }
+        ret false
+    }
+
+    /// Number of fixed arguments before a trailing Vararg.
+    pub fun fixedCount(): i64 {
+        var i = 0
+        while i < self.argCodes.size() {
+            if self.argCodes.get(i) == ARG_VARARG { ret i }
+            i = i + 1
+        }
+        ret self.argCodes.size()
+    }
+}
+
+/// Integer or pointer argument.
+pub fun argI64(ctx: HookCtx, i: i64): i64 => ctx.arg(i)
+
+/// Pointer argument, kept as an integer address for ABI neutrality.
+pub fun argPtr(ctx: HookCtx, i: i64): i64 => ctx.arg(i)
+
+/// Floating-point / vector argument, from the separate register group.
+pub fun argF64(ctx: HookCtx, i: i64): f64 => ctx.farg(i)
+
+/// Write an integer return value.
+pub fun retI64(ctx: HookCtx, v: i64): i64 {
+    ctx.setRet(v)
+    ret v
+}
+
+/// Write a floating-point return value.  The float return register is not
+/// wired yet, so this records the value on the context and returns 0.
+pub fun retF64(ctx: HookCtx, v: f64): i64 {
+    ctx.setFRet(v)
+    ret 0
+}

@@ -1,0 +1,26 @@
+module sinterhook_resolve_elf_device
+
+import std
+import sinterhook.core
+import sinterhook.resolve.elf
+import sinterhook.resolve.fallback
+
+fun tf(b: bool): str {
+    if b { ret "true" }
+    ret "false"
+}
+
+fun main(): void {
+    val e = elfLookup("libc.so", "malloc", "")
+    val f = fallbackLookup("libc.so", "malloc")
+    println("libc-nonzero=" + tf(e != 0))
+    println("same-as-dlsym=" + tf(e == f))
+    println("in-module=" + tf(elfContains(e)))
+    println("base-nonzero=" + tf(elfModuleBase("libc.so") != 0))
+    println("page-size=" + hookPageSize())
+    if e == 0 || f == 0 || e != f {
+        println("diag-base=" + elfModuleBase("libc.so"))
+        println("diag-elf=" + e)
+        println("diag-dlsym=" + f)
+    }
+}

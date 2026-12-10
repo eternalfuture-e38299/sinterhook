@@ -1,0 +1,32 @@
+module sinterhook_inline
+
+import std
+import sinterhook
+
+embed C {
+#include <stdint.h>
+__attribute__((noinline)) int64_t sh_inline_target(int64_t x) {
+    volatile int64_t v = x * 2;
+    return v + 1;
+}
+}
+
+bind C fun sh_inline_target(x: i64): i64
+
+fun body(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("hook")
+    val r = ctx.callOrig()
+    println("orig=" + r)
+    ret hookContinue()
+}
+
+typealias TargetFn = (i64) -> i64
+
+fun main(): void {
+    val eng = HookEngine("inline", sh_inline_target as cfnptr, HookMechanism.Inline)
+    eng.before(0, body)
+    val fp = sh_inline_target as TargetFn
+    println("direct=" + fp(5))
+    eng.release()
+    println("after=" + fp(5))
+}

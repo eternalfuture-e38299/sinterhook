@@ -1,0 +1,135 @@
+module sinterhook_snap_regs
+
+import std
+import sinterhook
+import sinterhook.forms
+import sinterhook.sig
+import sinterhook.backend.slot
+
+embed C {
+#include <stdint.h>
+
+extern int64_t sh_snap_arg(void*, int64_t);
+extern void sh_snap_set_arg(void*, int64_t, int64_t);
+extern double sh_snap_farg(void*, int64_t);
+extern void sh_snap_set_farg(void*, int64_t, double);
+extern int64_t sh_snap_call_orig(void*);
+
+__attribute__((noinline)) int64_t snap_mix(int64_t a, double x) {
+    volatile int64_t v = a + (int64_t)x;
+    return v;
+}
+
+__attribute__((noinline)) double snap_mixd(int64_t a, double x) {
+    volatile double v = (double)a + x;
+    return v;
+}
+
+__attribute__((noinline)) int64_t snap_two(int64_t a, double x, int64_t b) {
+    volatile int64_t v = a * 1000 + b * 10 + (int64_t)x;
+    return v;
+}
+
+static int64_t snap_seen[8];
+static int64_t snap_fseen;
+static int64_t snap_hits;
+
+int64_t snap_repl(void* p) {
+    snap_seen[0] = sh_snap_arg(p, 0);
+    snap_fseen = (int64_t)(sh_snap_farg(p, 0) * 100.0);
+    snap_hits++;
+    sh_snap_set_arg(p, 0, 7);
+    int64_t r = sh_snap_call_orig(p);
+    return r + 100;
+}
+
+int64_t snap_repl_d(void* p) {
+    sh_snap_set_farg(p, 0, 9.5);
+    snap_hits++;
+    return 0;
+}
+
+int64_t snap_repl_two(void* p) {
+    snap_seen[0] = sh_snap_arg(p, 0);
+    snap_seen[1] = sh_snap_arg(p, 1);
+    snap_fseen = (int64_t)(sh_snap_farg(p, 0) * 100.0);
+    snap_hits++;
+    return 0;
+}
+
+int64_t snap_call_mix(void) {
+    volatile int64_t a = 5;
+    volatile double x = 2.5;
+    return snap_mix(a, x);
+}
+
+int64_t snap_call_mixd_x10(void) {
+    volatile int64_t a = 5;
+    volatile double x = 2.5;
+    return (int64_t)(snap_mixd(a, x) * 10.0);
+}
+
+int64_t snap_call_two(void) {
+    volatile int64_t a = 3;
+    volatile double x = 1.5;
+    volatile int64_t b = 4;
+    return snap_two(a, x, b);
+}
+
+int64_t snap_seen_get(int64_t i) { return snap_seen[i]; }
+int64_t snap_fseen_get(void) { return snap_fseen; }
+int64_t snap_hits_get(void) { return snap_hits; }
+}
+
+bind C fun snap_mix(a: i64, x: f64): i64
+bind C fun snap_mixd(a: i64, x: f64): f64
+bind C fun snap_two(a: i64, x: f64, b: i64): i64
+bind C fun snap_repl(p: ptr): i64
+bind C fun snap_repl_d(p: ptr): i64
+bind C fun snap_repl_two(p: ptr): i64
+bind C fun snap_call_mix(): i64
+bind C fun snap_call_mixd_x10(): i64
+bind C fun snap_call_two(): i64
+bind C fun snap_seen_get(i: i64): i64
+bind C fun snap_fseen_get(): i64
+bind C fun snap_hits_get(): i64
+
+fun mixSig(): Sig {
+    val s = Sig(RetKind.Int, hostAbi())
+    s.addArg(ARG_I64)
+    s.addArg(ARG_F64)
+    ret s
+}
+
+fun mixdSig(): Sig {
+    val s = Sig(RetKind.Float, hostAbi())
+    s.addArg(ARG_I64)
+    s.addArg(ARG_F64)
+    ret s
+}
+
+fun twoSig(): Sig {
+    val s = Sig(RetKind.Int, hostAbi())
+    s.addArg(ARG_I64)
+    s.addArg(ARG_F64)
+    s.addArg(ARG_I64)
+    ret s
+}
+
+fun main(): void {
+    val h1 = hookBeforeSnap(snap_mix as cfnptr, snap_repl as cfnptr, mixSig())
+    println("mix=" + snap_call_mix())
+    println("seed-a=" + snap_seen_get(0) + " seed-f=" + snap_fseen_get())
+    println("unhook-mix=" + unhookForm(h1))
+    println("mix-after=" + snap_call_mix())
+
+    val h2 = hookBeforeSnap(snap_mixd as cfnptr, snap_repl_d as cfnptr, mixdSig())
+    println("mixd-x10=" + snap_call_mixd_x10())
+    println("unhook-mixd=" + unhookForm(h2))
+
+    val h3 = hookBeforeSnap(snap_two as cfnptr, snap_repl_two as cfnptr, twoSig())
+    println("two=" + snap_call_two())
+    println("two-a=" + snap_seen_get(0) + " two-b=" + snap_seen_get(1) + " two-f=" + snap_fseen_get())
+    println("unhook-two=" + unhookForm(h3))
+    println("hits=" + snap_hits_get())
+}

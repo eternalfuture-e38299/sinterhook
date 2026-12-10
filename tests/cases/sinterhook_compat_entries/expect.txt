@@ -1,0 +1,11 @@
+hooked=105
+orig=11
+unhooked=1
+after=11
+withorig=107
+unhook2=1
+instrumented=109
+unhook3=1
+plt=4242
+unhook4=1
+plt-restored=1

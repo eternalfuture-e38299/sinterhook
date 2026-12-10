@@ -1,0 +1,9 @@
+module sinterhook_resolve_missing
+
+import std
+import sinterhook.resolve
+
+fun main(): void {
+    val r = resolveSymbol("", "sh_no_such_symbol_9f3a", "")
+    println("unreachable=" + r.addr)
+}

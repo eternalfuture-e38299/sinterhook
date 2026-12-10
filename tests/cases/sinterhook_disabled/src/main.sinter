@@ -1,0 +1,8 @@
+module sinterhook_disabled
+
+import std
+import sinterhook
+
+fun main(): void {
+    println("hook-disabled")
+}

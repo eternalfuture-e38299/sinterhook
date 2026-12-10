@@ -1,0 +1,6 @@
+count=4
+fixed=3
+variadic=true
+arg0=7
+farg=ok
+ret=99

@@ -1,0 +1,8 @@
+cdecl3=106
+many=1
+unhook3=1
+after3=6
+many2=1
+cdecl5=115
+unhook5=1
+after5=15

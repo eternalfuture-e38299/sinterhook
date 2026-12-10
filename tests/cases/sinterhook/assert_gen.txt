@@ -1,0 +1,4 @@
+==0|SHOULD_NOT_EXIST
+>=1|sh_sinterhook_dispatch
+>=1|sh_hook_slot_install
+>=1|sh_hook_tramp_0

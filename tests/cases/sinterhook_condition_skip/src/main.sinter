@@ -1,0 +1,20 @@
+module sinterhook_condition_skip
+
+import std
+import sinterhook
+
+fun target(x: i64): i64 => x + 1
+fun cond(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    if ctx.arg(0) == 1 {
+        ctx.setRet(88)
+        ret hookSkip(88)
+    }
+    ret hookContinue()
+}
+fun main(): void {
+    val eng = HookEngine("cond", target as i64 as cfnptr, HookMechanism.Virtual)
+    eng.condition(0, cond)
+    println(eng.call(1, 0, 0, 0))
+    println(eng.call(2, 0, 0, 0))
+    eng.release()
+}

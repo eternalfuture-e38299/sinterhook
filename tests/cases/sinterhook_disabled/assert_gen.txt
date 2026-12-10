@@ -1,0 +1,4 @@
+==0|sh_sinterhook_dispatch
+==0|sh_hook_slot_install
+==0|sinterhook_core.c
+==0|sinter_sinterhook_core

@@ -1,0 +1,36 @@
+module sinterhook_case_resolve_elf
+
+import std
+import std.platform
+import sinterhook.resolve
+import sinterhook.resolve.elf
+import sinterhook.resolve.fallback
+import sinterhook.resolve.macho
+import sinterhook.resolve.pe
+import sinterhook.resolve.wasm
+
+fun tf(b: bool): str {
+    if b { ret "true" }
+    ret "false"
+}
+
+fun main(): void {
+    if !std.platform.isLinux() {
+        println("skip=non-linux")
+        ret
+    }
+    val e = elfLookup("libc.so.6", "malloc", "")
+    val f = fallbackLookup("libc.so.6", "malloc")
+    println("elf-nonzero=" + tf(e != 0))
+    println("same=" + tf(e == f))
+    println("contains=" + tf(elfContains(e)))
+    println("base-nonzero=" + tf(elfModuleBase("libc.so.6") != 0))
+
+    val r = resolveSymbol("", "malloc", "")
+    println("resolved-nonzero=" + tf(r.addr != 0))
+    println("via=" + r.via)
+
+    println("macho-unsupported=" + tf(machoStatus() == "E_HOOK_UNSUPPORTED_FMT"))
+    println("pe-unsupported=" + tf(peStatus() == "E_HOOK_UNSUPPORTED_FMT"))
+    println("wasm-unsupported=" + tf(wasmStatus() == "E_HOOK_UNSUPPORTED_FMT"))
+}

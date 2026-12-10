@@ -1,0 +1,13 @@
+[package]
+name = "sinterhook"
+version = "0.1.0"
+entry = "src/sinterhook.sinter"
+artifact = "static"
+features = ["hook"]
+
+[build]
+opt = 2
+cstd = c17
+
+[dependencies]
+std = "*"

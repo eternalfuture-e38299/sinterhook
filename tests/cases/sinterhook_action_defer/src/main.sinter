@@ -1,0 +1,16 @@
+module sinterhook_action_defer
+
+import std
+import sinterhook
+
+fun target(x: i64): i64 => x + 2
+fun body(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("defer")
+    ret hookDefer(1)
+}
+fun main(): void {
+    val eng = HookEngine("defer", target as i64 as cfnptr, HookMechanism.Virtual)
+    eng.before(0, body)
+    println(eng.call(40, 0, 0, 0))
+    eng.release()
+}

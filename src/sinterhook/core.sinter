@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// SinterHook core: form routing, ordering, HookCtx and action dispatch.
+//
+// This module is intentionally outside `packages/std`.  Importing
+// `sinterhook` with the `hook` feature enabled exposes the dispatcher; with
+// the feature disabled the facade expands to nothing and emits no symbols.
+//
+// Mechanism install/uninstall lives in `backend/`; this file only decides
+// which body runs, in which order, and what its action means.
+module sinterhook.core
+
+import std
+import std.platform
+import sinterhook.backend.slot
+import sinterhook.backend.trampoline
+import sinterhook.resolve.elf
+
+/// Execution form.  Forms are orthogonal to mechanisms.
+pub enum HookForm {
+    Before
+    After
+    Around
+    Condition
+    Pipeline
+    Onion
+}
+
+/// Mounting mechanism.  The core implements the virtual/function-slot
+/// mechanism; other names are recognized so diagnostics are stable.
+pub enum HookMechanism {
+    Virtual
+    Inline
+    Linker
+    PltGot
+    Breakpoint
+    Epilogue
+    Syscall
+    Debug
+    HwBreakpoint
+    TrampolineBt
+    Vfs
+    Netlink
+    Net
+    Bpf
+    Bytecode
+    BytecodePost
+}
+
+/// Calling convention observed by a hook body.
+pub enum Abi {
+    SysV
+    MicrosoftX64
+    Aapcs64
+    Aapcs
+    AapcsVfp
+    Thiscall
+    Cdecl
+    Stdcall
+    Unknown
+}
+
+/// How a short-circuit propagates through the remaining layers.
+pub enum HookPropagation {
+    ShortCircuit
+    Collect
+}
+
+/// A hook body.  The body receives the live context as `ptr`; cast it back
+/// with `ctx as HookCtx`.  Returning an action code from `hook*()` selects
+/// what the dispatcher does next.
+pub typealias HookBody = (HookCtx, ptr, cfnptr, i64, i64, i64, i64) -> i64
+
+pub const HOOK_CONTINUE: i64 = 0
+pub const HOOK_SKIP: i64 = 1
+pub const HOOK_REDIRECT: i64 = 2
+pub const HOOK_DEFER: i64 = 3
+pub const HOOK_REWRITE_ARGS: i64 = 4
+pub const HOOK_REWRITE_RET: i64 = 5
+
+pub const HOOK_DEFAULT_LIMIT: i64 = 1024
+pub const HOOK_DEFAULT_DEPTH: i64 = 8
+
+/// Continue with the next layer.
+pub fun hookContinue(): i64 => HOOK_CONTINUE
+/// Stop the remaining layers; the value is taken from `ctx.setRet()`.
+pub fun hookSkip(ret: i64): i64 => HOOK_SKIP
+/// Stop and redirect to another function pointer.
+pub fun hookRedirect(alias: cfnptr): i64 => HOOK_REDIRECT
+/// Sleep before continuing.
+pub fun hookDefer(ms: i64): i64 => HOOK_DEFER
+/// Continue after the body changed `ctx.setArg()`.
+pub fun hookRewriteArgs(): i64 => HOOK_REWRITE_ARGS
+/// Replace the return value in an after/epilogue body.
+pub fun hookRewriteRet(ret: i64): i64 => HOOK_REWRITE_RET
+
+
+
+/// A live hook context.  One instance survives the whole dispatch and is
+/// passed to every body of the same call.
+pub class HookCtx {
+    pub var engine: HookEngine
+    pub var target: cfnptr
+    pub var orig: cfnptr
+    pub var slotIndex: i64
+    pub var a0: i64
+    pub var a1: i64
+    pub var a2: i64
+    pub var a3: i64
+    pub var retValue: i64
+    pub var fRetValue: f64
+    pub var actionArg: i64
+    pub var redirect: cfnptr
+    pub var phaseValue: i64
+    pub var calledOriginal: bool
+    pub var stopped: bool
+    pub var collectValue: i64
+    pub var collectSet: bool
+    /// Index of the around/onion layer whose body is running, or -1.
+    pub var currentLayer: i64
+    /// Per-layer flag: this layer already entered the next layer via callOrig.
+    pub var layerFlags: List<i64>
+    /// Floating-point / vector argument slots (separate numbering from arg()).
+    pub var fargs: List<f64>
+    /// Stack argument slots beyond the register-passed arguments.
+    pub var stackArgs: List<i64>
+    /// Hidden return buffer for large by-value struct returns (0 when none).
+    pub var retPtrValue: i64
+    /// Calling convention of the hooked target.
+    pub var abiKind: Abi
+
+    HookCtx(engine: HookEngine, target: cfnptr, orig: cfnptr, slotIndex: i64) {
+        self.engine = engine
+        self.target = target
+        self.orig = orig
+        self.slotIndex = slotIndex
+        self.a0 = 0
+        self.a1 = 0
+        self.a2 = 0
+        self.a3 = 0
+        self.retValue = 0
+        self.fRetValue = 0.0
+        self.actionArg = 0
+        self.redirect = null
+        self.phaseValue = 0
+        self.calledOriginal = false
+        self.stopped = false
+        self.collectValue = 0
+        self.collectSet = false
+        self.currentLayer = -1
+        self.layerFlags = List<i64>()
+        var li = 0
+        while li < HOOK_DEFAULT_LIMIT {
+            self.layerFlags.add(0)
+            li = li + 1
+        }
+        self.fargs = List<f64>()
+        var fi = 0
+        while fi < 8 { self.fargs.add(0.0); fi = fi + 1 }
+        self.stackArgs = List<i64>()
+        var si = 0
+        while si < 16 { self.stackArgs.add(0); si = si + 1 }
+        self.retPtrValue = 0
+        self.abiKind = hookAbi()
+    }
+
+    pub fun arg(i: i64): i64 {
+        if i == 0 { ret self.a0 }
+        if i == 1 { ret self.a1 }
+        if i == 2 { ret self.a2 }
+        ret self.a3
+    }
+
+    pub fun setArg(i: i64, v: i64): void {
+        if i == 0 { self.a0 = v; ret }
+        if i == 1 { self.a1 = v; ret }
+        if i == 2 { self.a2 = v; ret }
+        self.a3 = v
+    }
+
+    /// Floating-point / vector argument (separate numbering from arg()).
+    pub fun farg(i: i64): f64 {
+        if i < 0 || i >= self.fargs.size() {
+            throw "error[E_HOOK_UNSUPPORTED_API]: floating argument slot out of range"
+        }
+        ret self.fargs.get(i)
+    }
+
+    pub fun setFArg(i: i64, v: f64): void {
+        if i < 0 || i >= self.fargs.size() {
+            throw "error[E_HOOK_UNSUPPORTED_API]: floating argument slot out of range"
+        }
+        self.fargs.set(i, v)
+    }
+
+    /// Stack argument slot (0 is the first argument passed on the stack).
+    pub fun stackArg(i: i64): i64 {
+        if i < 0 || i >= self.stackArgs.size() {
+            throw "error[E_HOOK_UNSUPPORTED_API]: stack argument slot out of range"
+        }
+        ret self.stackArgs.get(i)
+    }
+
+    pub fun setStackArg(i: i64, v: i64): void {
+        if i < 0 || i >= self.stackArgs.size() {
+            throw "error[E_HOOK_UNSUPPORTED_API]: stack argument slot out of range"
+        }
+        self.stackArgs.set(i, v)
+    }
+
+    /// Hidden return buffer for large by-value struct returns; does not occupy
+    /// an arg(i) index.
+    pub fun retPtr(): i64 => self.retPtrValue
+    pub fun setRetPtr(v: i64): void { self.retPtrValue = v }
+
+    pub fun abi(): Abi => self.abiKind
+
+    pub fun abiName(): str {
+        if self.abiKind == Abi.SysV { ret "SysV" }
+        if self.abiKind == Abi.MicrosoftX64 { ret "MicrosoftX64" }
+        if self.abiKind == Abi.Aapcs64 { ret "AAPCS64" }
+        if self.abiKind == Abi.Aapcs { ret "AAPCS" }
+        if self.abiKind == Abi.AapcsVfp { ret "AAPCS-VFP" }
+        if self.abiKind == Abi.Thiscall { ret "thiscall" }
+        if self.abiKind == Abi.Cdecl { ret "cdecl" }
+        if self.abiKind == Abi.Stdcall { ret "stdcall" }
+        ret "unknown"
+    }
+
+    pub fun ret(): i64 => self.retValue
+    pub fun setRet(v: i64): void { self.retValue = v }
+    pub fun fRet(): f64 => self.fRetValue
+    pub fun setFRet(v: f64): void { self.fRetValue = v }
+    pub fun phase(): i64 => self.phaseValue
+    pub fun setPhase(v: i64): void { self.phaseValue = v }
+    pub fun originalCalled(): bool => self.calledOriginal
+    pub fun stop(): void { self.stopped = true }
+    pub fun actionValue(): i64 => self.actionArg
+    pub fun setActionValue(v: i64): void { self.actionArg = v }
+    pub fun collectResult(): i64 => self.collectValue
+    pub fun collectActive(): bool => self.collectSet
+
+    /// Enter the next around/onion layer, or the original target when this is
+    /// the innermost layer.  The target is entered at most once per dispatch.
+    pub fun callOrig(): i64 {
+        if self.currentLayer >= 0 && self.layerFlags.get(self.currentLayer) == 0 {
+            val layer = self.currentLayer
+            self.layerFlags.set(layer, 1)
+            self.retValue = self.engine.runAroundFrom(layer + 1)
+            self.currentLayer = layer
+            ret self.retValue
+        }
+        if self.calledOriginal { ret self.retValue }
+        self.calledOriginal = true
+        self.retValue = slotOrigCall(self.slotIndex, self.a0, self.a1, self.a2, self.a3)
+        ret self.retValue
+    }
+}
+
+/// A hook registration.
+pub class HookEntry {
+    pub var id: i64
+    pub var form: HookForm
+    pub var mechanism: HookMechanism
+    pub var priority: i64
+    pub var seq: i64
+    pub var propagation: HookPropagation
+    pub var body: HookBody
+    pub var active: bool
+
+    HookEntry(
+        id: i64,
+        form: HookForm,
+        mechanism: HookMechanism,
+        priority: i64,
+        seq: i64,
+        propagation: HookPropagation,
+        body: HookBody,
+    ) {
+        self.id = id
+        self.form = form
+        self.mechanism = mechanism
+        self.priority = priority
+        self.seq = seq
+        self.propagation = propagation
+        self.body = body
+        self.active = true
+    }
+
+    /// Swap all fields with another entry.  Used by the dispatcher's
+    /// insertion sort without taking an owning local reference.
+    pub fun swapWith(other: HookEntry): void {
+        val tid = self.id
+        val tform = self.form
+        val tmech = self.mechanism
+        val tpri = self.priority
+        val tseq = self.seq
+        val tprop = self.propagation
+        val tbody = self.body
+        val tact = self.active
+        self.id = other.id
+        self.form = other.form
+        self.mechanism = other.mechanism
+        self.priority = other.priority
+        self.seq = other.seq
+        self.propagation = other.propagation
+        self.body = other.body
+        self.active = other.active
+        other.id = tid
+        other.form = tform
+        other.mechanism = tmech
+        other.priority = tpri
+        other.seq = tseq
+        other.propagation = tprop
+        other.body = tbody
+        other.active = tact
+    }
+}
+
+/// Dispatches all registered hooks for one target slot.
+pub class HookEngine {
+    pub var name: str
+    pub var target: cfnptr
+    pub var mechanism: HookMechanism
+    pub var slotIndex: i64
+    pub var ctx: HookCtx
+    pub var entries: List<HookEntry>
+    pub var nextId: i64
+    pub var seq: i64
+    pub var limit: i64
+    pub var maxDepth: i64
+    pub var depth: i64
+    pub var lastError: str
+    pub var gotSlot: i64
+    pub var gotOriginal: i64
+    pub var gotPatched: bool
+    pub var inlineIndex: i64
+
+    HookEngine(name: str, target: cfnptr, mechanism: HookMechanism) {
+        self.name = name
+        self.target = target
+        self.mechanism = mechanism
+        self.entries = List<HookEntry>()
+        self.nextId = 1
+        self.seq = 0
+        self.limit = HOOK_DEFAULT_LIMIT
+        self.maxDepth = HOOK_DEFAULT_DEPTH
+        self.depth = 0
+        self.lastError = ""
+        self.gotSlot = 0
+        self.gotOriginal = 0
+        self.gotPatched = false
+        self.inlineIndex = -1
+        if mechanism == HookMechanism.PltGot {
+            self.gotSlot = elfGotSlotForAddr("", target as i64)
+        }
+        self.slotIndex = slotAlloc(target as cfnptr)
+        if self.slotIndex < 0 {
+            throw "error[E_HOOK_SLOT]: no native trampoline slot available"
+        }
+        if mechanism == HookMechanism.Inline {
+            self.inlineIndex = inlineInstall(target, slotTramp(self.slotIndex) as cfnptr)
+            if self.inlineIndex < 0 {
+                throw "error[E_HOOK_UNSUPPORTED_API]: inline patch is not relocatable on this target"
+            }
+            slotSetOrig(self.slotIndex, inlineTramp(self.inlineIndex) as cfnptr)
+        }
+        self.ctx = HookCtx(self, target, target, self.slotIndex)
+    }
+
+    pub fun slot(): i64 => self.slotIndex
+    pub fun size(): i64 {
+        var n = 0
+        var i = 0
+        while i < self.entries.size() {
+            if self.entries.get(i).active { n = n + 1 }
+            i = i + 1
+        }
+        ret n
+    }
+
+    pub fun setLimit(v: i64): void {
+        if v < 1 { throw "error[E_HOOK_DEPTH]: limit must be >= 1" }
+        self.limit = v
+    }
+
+    pub fun setMaxDepth(v: i64): void {
+        if v < 1 { throw "error[E_HOOK_DEPTH]: depth must be >= 1" }
+        self.maxDepth = v
+    }
+
+    /// Add a hook.  Registration never replaces an existing entry.
+    pub fun add(
+        form: HookForm,
+        priority: i64,
+        body: HookBody,
+        propagation: HookPropagation,
+    ): i64 {
+        if self.mechanism == HookMechanism.Bytecode || self.mechanism == HookMechanism.BytecodePost {
+            throw "error[E_HOOK_UNSUPPORTED_API]: bytecode hooks are placeholders in SinterHook 0.1"
+        }
+        if form == HookForm.Onion && self.mechanism == HookMechanism.Syscall {
+            throw "error[E_HOOK_UNSUPPORTED_API]: syscall + onion is a reserved combination"
+        }
+        if self.mechanism != HookMechanism.Virtual && self.mechanism != HookMechanism.PltGot && self.mechanism != HookMechanism.Inline {
+            throw "error[E_HOOK_UNSUPPORTED_API]: mechanism is not implemented in the SinterHook 0.1 core"
+        }
+        if self.size() >= self.limit {
+            val msg = "error[E_HOOK_LIMIT]: target " + self.name + " exceeds " + self.limit + " hooks"
+            throw msg
+        }
+        var duplicate = false
+        var di = 0
+        while di < self.entries.size() {
+            // Compare through i64: a direct function-to-object-pointer cast is
+            // not valid ISO C.  The generated C stays clean under -pedantic.
+            if self.entries.get(di).active && self.entries.get(di).form == form && self.entries.get(di).priority == priority && (self.entries.get(di).body as i64) == (body as i64) {
+                duplicate = true
+            }
+            di = di + 1
+        }
+        if duplicate {
+            eprintln("warning[W_HOOK_DUP]: duplicate hook body on " + self.name + "; keeping both registrations")
+        }
+        var orderConflict = false
+        var oi = 0
+        while oi < self.entries.size() {
+            if self.entries.get(oi).active && self.entries.get(oi).form == form && self.entries.get(oi).priority == priority {
+                orderConflict = true
+            }
+            oi = oi + 1
+        }
+        if orderConflict {
+            eprintln("warning[W_HOOK_ORDER]: same form and priority on " + self.name + "; using registration sequence")
+        }
+        self.seq = self.seq + 1
+        val newId = self.nextId
+        self.nextId = self.nextId + 1
+        self.entries.add(HookEntry(newId, form, self.mechanism, priority, self.seq, propagation, body))
+        self.sortEntries()
+        slotInstall(self.slotIndex, self.ctx as ptr)
+        if self.mechanism == HookMechanism.PltGot && !self.gotPatched {
+            if self.gotSlot == 0 { self.gotSlot = elfGotSlotForAddr("", self.target as i64) }
+            if self.gotSlot == 0 {
+                val msg = "error[E_HOOK_RESOLVE]: no PLT/GOT slot for " + self.name
+                throw msg
+            }
+            self.gotOriginal = ptrRead(self.gotSlot)
+            if ptrWrite(self.gotSlot, slotTramp(self.slotIndex)) != 0 {
+                val msg = "error[E_HOOK_RESOLVE]: cannot patch PLT/GOT slot for " + self.name
+                throw msg
+            }
+            self.gotPatched = true
+        }
+        ret newId
+    }
+
+    pub fun before(priority: i64, body: HookBody): i64 =>
+        self.add(HookForm.Before, priority, body, HookPropagation.ShortCircuit)
+    pub fun after(priority: i64, body: HookBody): i64 =>
+        self.add(HookForm.After, priority, body, HookPropagation.ShortCircuit)
+    pub fun around(priority: i64, body: HookBody): i64 =>
+        self.add(HookForm.Around, priority, body, HookPropagation.ShortCircuit)
+    pub fun condition(priority: i64, body: HookBody): i64 =>
+        self.add(HookForm.Condition, priority, body, HookPropagation.ShortCircuit)
+    pub fun pipeline(priority: i64, body: HookBody): i64 =>
+        self.add(HookForm.Pipeline, priority, body, HookPropagation.ShortCircuit)
+    pub fun onion(priority: i64, body: HookBody): i64 =>
+        self.add(HookForm.Onion, priority, body, HookPropagation.ShortCircuit)
+
+    fun restoreGot(): void {
+        if self.gotPatched && self.gotSlot != 0 {
+            ptrWrite(self.gotSlot, self.gotOriginal)
+            self.gotPatched = false
+        }
+    }
+
+    /// Remove one hook by id.  Other entries keep their order.
+    pub fun remove(id: i64): bool {
+        var i = 0
+        while i < self.entries.size() {
+            if self.entries.get(i).id == id && self.entries.get(i).active {
+                self.entries.get(i).active = false
+                self.entries.removeAt(i)
+                if self.size() == 0 {
+                    self.restoreGot()
+                    if self.inlineIndex >= 0 { inlineUninstall(self.inlineIndex) }
+                    slotUninstall(self.slotIndex)
+                }
+                ret true
+            }
+            i = i + 1
+        }
+        ret false
+    }
+
+    pub fun removeAll(): void {
+        self.entries.clear()
+        self.restoreGot()
+        if self.inlineIndex >= 0 { inlineUninstall(self.inlineIndex) }
+        slotUninstall(self.slotIndex)
+    }
+
+    pub fun release(): void {
+        self.entries.clear()
+        self.restoreGot()
+        if self.inlineIndex >= 0 { inlineUninstall(self.inlineIndex) }
+        slotUninstall(self.slotIndex)
+        slotRelease(self.slotIndex)
+    }
+
+    fun formRank(f: HookForm): i64 {
+        if f == HookForm.Before { ret 0 }
+        if f == HookForm.Condition { ret 1 }
+        if f == HookForm.Pipeline { ret 2 }
+        if f == HookForm.Onion { ret 3 }
+        if f == HookForm.Around { ret 4 }
+        ret 5
+    }
+
+    fun sortEntries(): void {
+        var i = 1
+        while i < self.entries.size() {
+            var j = i - 1
+            while j >= 0 {
+                val a = self.formRank(self.entries.get(j).form)
+                val b = self.formRank(self.entries.get(i).form)
+                var stop = false
+                if a < b { stop = true }
+                if a == b && self.entries.get(j).priority < self.entries.get(i).priority { stop = true }
+                if a == b && self.entries.get(j).priority == self.entries.get(i).priority && self.entries.get(j).seq <= self.entries.get(i).seq { stop = true }
+                if stop { ret }
+                self.entries.get(j).swapWith(self.entries.get(i))
+                j = j - 1
+            }
+            i = i + 1
+        }
+    }
+
+    fun runBodyAt(index: i64, phase: i64): i64 {
+        self.ctx.phaseValue = phase
+        val fn = self.entries.get(index).body
+        ret fn(self.ctx, self.target as ptr, self.target, self.ctx.a0, self.ctx.a1, self.ctx.a2, self.ctx.a3)
+    }
+
+    fun applyActionAt(index: i64, action: i64, phase: i64): void {
+        if action == HOOK_SKIP || action == HOOK_REDIRECT {
+            if self.entries.get(index).propagation == HookPropagation.Collect {
+                self.ctx.collectValue = self.ctx.retValue
+                self.ctx.collectSet = true
+                ret
+            }
+            self.ctx.stopped = true
+            ret
+        }
+        if action == HOOK_DEFER {
+            sleepMs(self.ctx.actionArg)
+            ret
+        }
+        if action == HOOK_REWRITE_RET && phase == 1 {
+            self.ctx.retValue = self.ctx.actionArg
+        }
+    }
+
+    /// Enter the first around/onion layer at or after `start`, nesting through
+    /// callOrig.  The original target is entered exactly once.
+    fun runAroundFrom(start: i64): i64 {
+        var i = start
+        while i < self.entries.size() {
+            if self.entries.get(i).active && (self.entries.get(i).form == HookForm.Around || self.entries.get(i).form == HookForm.Onion) {
+                self.ctx.currentLayer = i
+                self.ctx.layerFlags.set(i, 0)
+                val a = self.runBodyAt(i, 0)
+                self.applyActionAt(i, a, 0)
+                if self.ctx.stopped { ret self.ctx.retValue }
+                if self.ctx.layerFlags.get(i) == 0 {
+                    self.ctx.retValue = self.runAroundFrom(i + 1)
+                }
+                self.ctx.currentLayer = i
+                val b = self.runBodyAt(i, 1)
+                self.applyActionAt(i, b, 1)
+                ret self.ctx.retValue
+            }
+            i = i + 1
+        }
+        if !self.ctx.calledOriginal {
+            self.ctx.calledOriginal = true
+            self.ctx.retValue = slotOrigCall(self.slotIndex, self.ctx.a0, self.ctx.a1, self.ctx.a2, self.ctx.a3)
+        }
+        ret self.ctx.retValue
+    }
+
+    /// Run the ordered layers around one target invocation.
+    pub fun dispatch(a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+        if self.depth >= self.maxDepth {
+            val msg = "error[E_HOOK_RECURSION]: depth limit exceeded on " + self.name
+            throw msg
+        }
+        self.depth = self.depth + 1
+        self.ctx.a0 = a0
+        self.ctx.a1 = a1
+        self.ctx.a2 = a2
+        self.ctx.a3 = a3
+        self.ctx.retValue = 0
+        self.ctx.actionArg = 0
+        self.ctx.calledOriginal = false
+        self.ctx.stopped = false
+        self.ctx.phaseValue = 0
+        self.ctx.collectValue = 0
+        self.ctx.collectSet = false
+        self.ctx.currentLayer = -1
+
+        var i = 0
+        while i < self.entries.size() {
+            if self.entries.get(i).form == HookForm.Before || self.entries.get(i).form == HookForm.Condition || self.entries.get(i).form == HookForm.Pipeline {
+                val a = self.runBodyAt(i, 0)
+                self.applyActionAt(i, a, 0)
+                if self.ctx.stopped { ret self.finish() }
+            }
+            i = i + 1
+        }
+
+        self.ctx.currentLayer = -1
+        self.ctx.retValue = self.runAroundFrom(0)
+        self.ctx.currentLayer = -1
+
+        i = self.entries.size() - 1
+        while i >= 0 {
+            if self.entries.get(i).form == HookForm.After {
+                val a = self.runBodyAt(i, 1)
+                self.applyActionAt(i, a, 1)
+            }
+            i = i - 1
+        }
+        ret self.finish()
+    }
+
+    fun finish(): i64 {
+        self.depth = self.depth - 1
+        if self.ctx.collectSet { ret self.ctx.collectValue }
+        ret self.ctx.retValue
+    }
+
+    /// Invoke the hooked target through its native slot.
+    pub fun call(a0: i64, a1: i64, a2: i64, a3: i64): i64 =>
+        slotCall(self.slotIndex, a0, a1, a2, a3)
+}
+
+/// Native dispatch entry called by the trampoline.  Exported under a fixed
+/// C name so the embed-C backend can call it without a reverse pointer.
+@no_raii
+@export("sh_sinterhook_dispatch")
+fun sinterhookNativeDispatch(ctxp: ptr, target: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    val ctx = ctxp as HookCtx
+    ret ctx.engine.dispatch(a0, a1, a2, a3)
+}
+
+/// Calling convention of the current target, from the backend's compile-time
+/// platform probe.
+fun hookAbi(): Abi {
+    val k = hostAbi()
+    if k == 0 { ret Abi.SysV }
+    if k == 1 { ret Abi.MicrosoftX64 }
+    if k == 2 { ret Abi.Aapcs64 }
+    if k == 3 { ret Abi.Aapcs }
+    if k == 4 { ret Abi.AapcsVfp }
+    if k == 5 { ret Abi.Thiscall }
+    if k == 6 { ret Abi.Cdecl }
+    if k == 7 { ret Abi.Stdcall }
+    ret Abi.Unknown
+}
+
+/// Report that only the fixed arguments of a variadic target are readable.
+pub fun warnVararg(target: str): void {
+    eprintln("warning[W_HOOK_VARARG]: variadic arguments are not captured on " + target)
+}
+
+pub fun hookPageSize(): i64 => pageSize()

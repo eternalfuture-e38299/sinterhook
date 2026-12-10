@@ -1,0 +1,9 @@
+# 构建与测试产物
+build/
+tests/**/build/
+tests/**/build.log
+tests/**/got.txt
+*.o
+*.a
+PLAN.md
+reports/

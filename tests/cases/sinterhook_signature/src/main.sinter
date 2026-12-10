@@ -1,0 +1,31 @@
+module sinterhook_signature
+
+import std
+import sinterhook
+import sinterhook.core
+import sinterhook.sig
+
+fun target(a: i64, b: i64, c: i64, d: i64): i64 => a + b + c + d
+
+fun body(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("arg0=" + argI64(ctx, 0))
+    ctx.setFArg(0, 2.5)
+    if argF64(ctx, 0) == 2.5 { println("farg=ok") } else { println("farg=bad") }
+    ret hookSkip(retI64(ctx, 99))
+}
+
+fun main(): void {
+    val sig = Sig(RetKind.Int, ABI_SYSV)
+    sig.addArg(ARG_INT)
+    sig.addArg(ARG_FLOAT)
+    sig.addArg(ARG_PTR)
+    sig.addArg(ARG_VARARG)
+    println("count=" + sig.argCount())
+    println("fixed=" + sig.fixedCount())
+    if sig.isVariadic() { println("variadic=true") } else { println("variadic=false") }
+    val eng = HookEngine("target", target as i64 as cfnptr, HookMechanism.Virtual)
+    eng.before(1, body)
+    val r = eng.call(7, 2, 3, 4)
+    println("ret=" + r)
+    eng.release()
+}

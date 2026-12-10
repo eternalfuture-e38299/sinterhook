@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+//
+// SinterHook is an external package, not part of std.  Import it explicitly:
+//
+//     import sinterhook
+//
+// Feature `hook` (or `full`) enables the implementation.  Without it this
+// module exports no symbols and emits no backend code.
+module sinterhook
+
+if::compilation (hasFeature("hook") || hasFeature("hook_full") || hasFeature("full")) {
+    import sinterhook.core
+    import sinterhook.compat
+    import sinterhook.forms
+    import sinterhook.resolve
+}

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// declarative-style compatibility entry points.
+//
+// The six C entry points are `hook`, `hookWithOrig`, `hookPlt`,
+// `instrument`, `unhook` and `origOf`.  Inline hooks branch straight to the
+// replacement function, so the replacement keeps the target's original
+// arguments and calling convention (the caller is responsible for declaring a
+// matching signature, exactly like API).
+//
+// Hook ids are opaque:
+//   id in [0, 64)      -> inline trampoline entry
+//   id in [1000, ...)  -> native slot used to remember a GOT patch
+module sinterhook.compat
+
+import std
+import sinterhook.backend.slot
+import sinterhook.backend.trampoline
+import sinterhook.resolve.elf
+
+const COMPAT_PLT_BASE: i64 = 1000
+
+fun inlineIdOrThrow(target: cfnptr, replace: cfnptr): i64 {
+    val id = inlineInstall(target, replace)
+    if id == -1 {
+        throw "error[E_HOOK_LIMIT]: no inline entry available"
+    }
+    if id < 0 {
+        throw "error[E_HOOK_UNFIXABLE]: inline patch is not relocatable at target"
+    }
+    ret id
+}
+
+/// Original-function pointer for a hook id: the inline trampoline or the
+/// saved GOT value.
+pub fun origOf(id: i64): cfnptr {
+    if id < COMPAT_PLT_BASE {
+        ret inlineTramp(id) as cfnptr
+    }
+    ret slotOrigFn(id - COMPAT_PLT_BASE) as cfnptr
+}
+
+/// Install an inline hook at `target`.  Returns a hook id.
+pub fun hook(target: cfnptr, replace: cfnptr): i64 => inlineIdOrThrow(target, replace)
+
+/// Install an inline hook and write the original-function trampoline into
+/// `out` (a `void**`).  Returns a hook id.
+pub fun hookWithOrig(target: cfnptr, replace: cfnptr, out: ptr): i64 {
+    val id = inlineIdOrThrow(target, replace)
+    objWrite(out, origOf(id) as i64)
+    ret id
+}
+
+/// Install a PLT/GOT hook: the GOT slot of `target` is redirected to
+/// `replace`, leaving the target body untouched.  Returns a hook id.
+pub fun hookPlt(target: cfnptr, replace: cfnptr): i64 {
+    val got = elfGotSlotForAddr("", target as i64)
+    if got == 0 {
+        throw "error[E_HOOK_RESOLVE]: no PLT/GOT slot for target"
+    }
+    val orig = ptrRead(got)
+    val slot = slotAlloc(target)
+    if slot < 0 {
+        throw "error[E_HOOK_LIMIT]: no native slot available"
+    }
+    slotSetOrig(slot, orig as cfnptr)
+    slotInstall(slot, got as ptr)
+    ptrWrite(got, replace as i64)
+    ret COMPAT_PLT_BASE + slot
+}
+
+/// Instrument an arbitrary code address.  Same contract as `hook`: the
+/// replacement runs instead of the patched instructions and can continue
+/// through `origOf(id)`.
+pub fun instrument(addr: cfnptr, replace: cfnptr): i64 => inlineIdOrThrow(addr, replace)
+
+/// Remove a hook by id.  Inline entries restore the saved bytes; PLT entries
+/// restore the original GOT value.
+pub fun unhook(id: i64): bool {
+    if id < 0 { ret false }
+    if id < COMPAT_PLT_BASE {
+        ret inlineUninstall(id) == 0
+    }
+    val slot = id - COMPAT_PLT_BASE
+    val got = slotCtxAddr(slot)
+    val orig = slotOrigFn(slot)
+    if got == 0 { ret false }
+    ptrWrite(got, orig)
+    slotRelease(slot)
+    ret true
+}

@@ -1,0 +1,16 @@
+module sinterhook_mech_hwbreakpoint
+
+import std
+import sinterhook
+
+fun target(x: i64): i64 => x + 1
+
+fun body(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ret hookContinue()
+}
+
+fun main(): void {
+    val eng = HookEngine("mech", target as i64 as cfnptr, HookMechanism.HwBreakpoint)
+    eng.before(0, body)
+    println("unreachable")
+}

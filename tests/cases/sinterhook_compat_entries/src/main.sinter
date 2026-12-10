@@ -1,0 +1,64 @@
+module sinterhook_compat_entries
+
+import std
+import std.process.exec
+import sinterhook
+import sinterhook.resolve
+
+embed C {
+#include <stdint.h>
+#include <unistd.h>
+
+__attribute__((noinline)) int64_t sh_compat_target(int64_t x) {
+    volatile int64_t v = x * 2;
+    return v + 1;
+}
+
+__attribute__((noinline)) int64_t sh_compat_replace(int64_t x) {
+    return x + 100;
+}
+
+static void* sh_captured_orig = 0;
+void* sh_captured_slot(void) { return (void*)&sh_captured_orig; }
+
+__attribute__((noinline)) int64_t sh_compat_getpid(void) {
+    return 4242;
+}
+}
+
+bind C fun sh_compat_target(x: i64): i64
+bind C fun sh_compat_replace(x: i64): i64
+bind C fun sh_captured_slot(): ptr
+bind C fun sh_compat_getpid(): i64
+
+typealias UnaryFn = (i64) -> i64
+
+fun main(): void {
+    val fp = sh_compat_target as UnaryFn
+
+    // hook + origOf + unhook
+    val id = hook(sh_compat_target as cfnptr, sh_compat_replace as cfnptr)
+    println("hooked=" + fp(5))
+    val orig = origOf(id) as UnaryFn
+    println("orig=" + orig(5))
+    println("unhooked=" + unhook(id))
+    println("after=" + fp(5))
+
+    // hookWithOrig fills the out pointer
+    val id2 = hookWithOrig(sh_compat_target as cfnptr, sh_compat_replace as cfnptr, sh_captured_slot())
+    println("withorig=" + fp(7))
+    println("unhook2=" + unhook(id2))
+
+    // instrument is the address-level form
+    val id3 = instrument(sh_compat_target as cfnptr, sh_compat_replace as cfnptr)
+    println("instrumented=" + fp(9))
+    println("unhook3=" + unhook(id3))
+
+    // PLT/GOT entry
+    val realPid = processId()
+    val pidFn = resolveSymbol("", "getpid", "").addr as cfnptr
+    val id4 = hookPlt(pidFn, sh_compat_getpid as cfnptr)
+    println("plt=" + processId())
+    println("unhook4=" + unhook(id4))
+    println("plt-restored=" + (processId() == realPid))
+}

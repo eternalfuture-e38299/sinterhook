@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// Unified address resolution facade.
+//
+// `resolveSymbol` tries the platform's paths in order and returns the first
+// absolute address.  Every path is independent: a format that is not present
+// on this platform reports E_HOOK_UNSUPPORTED_FMT and the next path is tried.
+// Only when every path fails does it raise E_HOOK_RESOLVE.
+
+module sinterhook.resolve
+
+import std
+import std.string
+import sinterhook.resolve.fallback
+import sinterhook.resolve.elf
+import sinterhook.resolve.macho
+import sinterhook.resolve.pe
+import sinterhook.resolve.wasm
+
+/// A resolved address plus the path that produced it.
+pub class ResolvedSymbol {
+    pub var addr: i64
+    pub var via: str
+
+    ResolvedSymbol(addr: i64, via: str) {
+        self.addr = addr
+        self.via = via
+    }
+}
+
+/// Resolve `sym` (optionally `ver`) inside `lib`.
+///
+/// `lib` accepts a path, soname or loader handle name; an empty string means
+/// "the default namespace".  Raises `error[E_HOOK_RESOLVE]` when every path
+/// fails.  Never returns a zero address.
+pub fun resolveSymbol(lib: str, sym: str, ver: str): ResolvedSymbol {
+    var a = fallbackLookup(lib, sym)
+    if a != 0 { ret ResolvedSymbol(a, "fallback") }
+
+    if::compilation (os() == "linux") {
+        a = elfLookup(lib, sym, ver)
+        if a != 0 { ret ResolvedSymbol(a, "elf") }
+        a = elfGotLookup(lib, sym)
+        if a != 0 { ret ResolvedSymbol(a, "elf-got") }
+    }
+    if::compilation (os() == "android") {
+        a = elfLookup(lib, sym, ver)
+        if a != 0 { ret ResolvedSymbol(a, "elf") }
+        a = elfGotLookup(lib, sym)
+        if a != 0 { ret ResolvedSymbol(a, "elf-got") }
+    }
+    if::compilation (os() == "freebsd") {
+        a = elfLookup(lib, sym, ver)
+        if a != 0 { ret ResolvedSymbol(a, "elf") }
+    }
+    if::compilation (os() == "macos") {
+        a = machoLookup(lib, sym, ver)
+        if a != 0 { ret ResolvedSymbol(a, "macho") }
+    }
+    if::compilation (os() == "windows") {
+        a = peLookup(lib, sym, ver)
+        if a != 0 { ret ResolvedSymbol(a, "pe") }
+    }
+    if::compilation (arch() == "wasm32") {
+        a = wasmLookup(lib, sym, ver)
+        if a != 0 { ret ResolvedSymbol(a, "wasm") }
+    }
+
+    val msg = "error[E_HOOK_RESOLVE]: unable to resolve " + sym + " in " + lib
+    throw msg
+}

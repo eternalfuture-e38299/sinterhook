@@ -1,0 +1,117 @@
+module sinterhook
+
+import std
+import sinterhook
+import sinterhook.core
+
+var hits = 0
+
+fun target(a: i64, b: i64, c: i64, d: i64): i64 {
+    hits = hits + 1
+    ret a + b + c + d
+}
+
+fun beforeLow(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("before10")
+    ret hookContinue()
+}
+
+fun beforeHigh(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("before20")
+    ret hookContinue()
+}
+
+fun conditionBody(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("condition")
+    ret hookContinue()
+}
+
+fun pipelineBody(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("pipeline")
+    ret hookContinue()
+}
+
+fun onionBody(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    if ctx.phase() == 0 { println("onion5-in") }
+    if ctx.phase() == 1 { println("onion5-out=" + ctx.ret()) }
+    ret hookContinue()
+}
+
+fun aroundMid(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    if ctx.phase() == 0 { println("around7-in") }
+    if ctx.phase() == 1 { println("around7-out=" + ctx.ret()) }
+    ret hookContinue()
+}
+
+fun aroundInner(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    if ctx.phase() == 0 { println("around9-in") }
+    if ctx.phase() == 1 { println("around9-out=" + ctx.ret()) }
+    ret hookContinue()
+}
+
+fun afterHigh(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("after30=" + ctx.ret())
+    ret hookContinue()
+}
+
+fun collectA(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ctx.setRet(111)
+    ret hookSkip(111)
+}
+
+fun collectB(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    println("collectB")
+    ctx.setRet(222)
+    ret hookSkip(222)
+}
+
+fun skipBody(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ctx.setRet(555)
+    ret hookSkip(555)
+}
+
+fun rewriteArgs(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ctx.setArg(0, 100)
+    ret hookRewriteArgs()
+}
+
+fun rewriteRet(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ctx.setActionValue(777)
+    ret hookRewriteRet(777)
+}
+
+fun main(): void {
+    val eng = HookEngine("target", target as cfnptr, HookMechanism.Virtual)
+    val h1 = eng.before(20, beforeHigh)
+    val h2 = eng.before(10, beforeLow)
+    val h3 = eng.condition(1, conditionBody)
+    val h4 = eng.pipeline(1, pipelineBody)
+    val h5 = eng.onion(5, onionBody)
+    val h6 = eng.around(7, aroundMid)
+    val h7 = eng.around(9, aroundInner)
+    val h8 = eng.after(30, afterHigh)
+    println("call=" + eng.call(1, 2, 3, 4))
+    println("hits=" + hits)
+
+    eng.removeAll()
+    eng.add(HookForm.Before, 1, collectA, HookPropagation.Collect)
+    eng.add(HookForm.Before, 2, collectB, HookPropagation.ShortCircuit)
+    println("collect=" + eng.call(1, 2, 3, 4))
+
+    eng.removeAll()
+    val hs = eng.before(1, skipBody)
+    println("skip=" + eng.call(1, 2, 3, 4))
+    println("removed=" + eng.remove(hs))
+    println("after-remove=" + eng.call(1, 2, 3, 4))
+
+    val hr = eng.before(1, rewriteArgs)
+    println("args=" + eng.call(1, 2, 3, 4))
+    eng.remove(hr)
+
+    val hw = eng.after(1, rewriteRet)
+    println("ret=" + eng.call(1, 2, 3, 4))
+    eng.remove(hw)
+
+    eng.release()
+    println("done")
+}

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// WebAssembly resolution backend.
+//
+// Source-ready only: the Sinter C backend does not expose a Wasm module
+// import/export table to this code, so the backend reports
+// E_HOOK_UNSUPPORTED_FMT instead of guessing.  No Wasm acceptance is claimed.
+
+module sinterhook.resolve.wasm
+
+import std
+import std.string
+
+embed C {
+#include <stdint.h>
+
+int64_t sh_wasm_lookup(const char* lib, const char* sym, const char* ver) {
+    (void)lib; (void)sym; (void)ver;
+    return 0;
+}
+
+const char* sh_wasm_status(void) { return "E_HOOK_UNSUPPORTED_FMT"; }
+}
+
+bind C fun sh_wasm_lookup(lib: cstr, sym: cstr, ver: cstr): i64
+bind C fun sh_wasm_status(): cstr
+
+pub fun wasmLookup(lib: str, sym: str, ver: str): i64 =>
+    sh_wasm_lookup(lib.toCStr(), sym.toCStr(), ver.toCStr()) as i64
+
+pub fun wasmStatus(): str => fromCStr(sh_wasm_status())

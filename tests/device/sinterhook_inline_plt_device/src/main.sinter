@@ -1,0 +1,276 @@
+module sinterhook_inline_plt_device
+
+import std
+import std.process.exec
+import sinterhook
+import sinterhook.resolve
+import sinterhook.forms
+import sinterhook.sig
+import sinterhook.backend.slot
+
+embed C {
+#include <stdint.h>
+#include <unistd.h>
+
+__attribute__((noinline)) int64_t sh_dev_target(int64_t x) {
+    volatile int64_t v = x * 2;
+    return v + 1;
+}
+
+__attribute__((noinline)) int64_t sh_dev_replace(int64_t x) {
+    return x + 100;
+}
+
+static void* sh_dev_captured = 0;
+void* sh_dev_captured_slot(void) { return (void*)&sh_dev_captured; }
+
+__attribute__((noinline)) int64_t sh_dev_getpid(void) {
+    return 4242;
+}
+
+__attribute__((noinline)) int64_t sh_form_target(int64_t x) {
+    volatile int64_t v = x + 1;
+    return v;
+}
+
+static int64_t sh_form_seen;
+static int64_t sh_form_pipeline_hits;
+
+int64_t sh_form_before4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    (void)a1; (void)a2; (void)a3;
+    sh_form_seen = a0;
+    return 0;
+}
+int64_t sh_form_after5(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t r) {
+    (void)a0; (void)a1; (void)a2; (void)a3;
+    return r + 10;
+}
+int64_t sh_form_around5(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t orig) {
+    (void)a1; (void)a2; (void)a3;
+    if (a0 > 100) return 99;
+    return ((int64_t (*)(int64_t))(uintptr_t)orig)(a0) * 2;
+}
+int64_t sh_form_cond4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    (void)a1; (void)a2; (void)a3;
+    return a0 >= 0 ? 1 : 0;
+}
+int64_t sh_form_pipe4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    (void)a0; (void)a1; (void)a2; (void)a3;
+    sh_form_pipeline_hits++;
+    return 0;
+}
+int64_t sh_form_onion5(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t orig) {
+    (void)a1; (void)a2; (void)a3;
+    return ((int64_t (*)(int64_t))(uintptr_t)orig)(a0) + 1;
+}
+typedef struct { int64_t a; int64_t b; int64_t c; } sh_triple;
+typedef struct { double x; double y; } sh_hfa;
+static sh_triple (*sh_triple_orig)(sh_triple, int64_t);
+static sh_hfa (*sh_hfa_orig)(sh_hfa, double);
+
+__attribute__((noinline)) sh_triple sh_triple_target(sh_triple p, int64_t k) {
+    volatile int64_t bump = k;
+    p.a += bump;
+    p.b += bump * 2;
+    p.c += bump * 3;
+    return p;
+}
+__attribute__((noinline)) sh_triple sh_triple_replace(sh_triple p, int64_t k) {
+    sh_triple q = sh_triple_orig(p, k);
+    q.a += 1000; q.b += 2000; q.c += 3000;
+    return q;
+}
+__attribute__((noinline)) sh_hfa sh_hfa_target(sh_hfa p, double d) {
+    volatile double vy = p.y;
+    p.x = p.x + d;
+    p.y = vy + d;
+    return p;
+}
+__attribute__((noinline)) sh_hfa sh_hfa_replace(sh_hfa p, double d) {
+    sh_hfa q = sh_hfa_orig(p, d);
+    q.x *= 10.0; q.y *= 10.0;
+    return q;
+}
+int64_t sh_triple_target_addr(void) { return (int64_t)(uintptr_t)&sh_triple_target; }
+int64_t sh_triple_replace_addr(void) { return (int64_t)(uintptr_t)&sh_triple_replace; }
+int64_t sh_hfa_target_addr(void) { return (int64_t)(uintptr_t)&sh_hfa_target; }
+int64_t sh_hfa_replace_addr(void) { return (int64_t)(uintptr_t)&sh_hfa_replace; }
+void sh_set_triple_orig(int64_t p) { sh_triple_orig = (sh_triple (*)(sh_triple, int64_t))(uintptr_t)p; }
+void sh_set_hfa_orig(int64_t p) { sh_hfa_orig = (sh_hfa (*)(sh_hfa, double))(uintptr_t)p; }
+int64_t sh_triple_check(int64_t a, int64_t b, int64_t c, int64_t k,
+                        int64_t ea, int64_t eb, int64_t ec) {
+    sh_triple p; p.a = a; p.b = b; p.c = c;
+    sh_triple q = sh_triple_target(p, k);
+    int64_t m = 0;
+    if (q.a == ea) m |= 1;
+    if (q.b == eb) m |= 2;
+    if (q.c == ec) m |= 4;
+    return m;
+}
+int64_t sh_hfa_check(int64_t hooked) {
+    sh_hfa p; p.x = 2.0; p.y = 3.0;
+    sh_hfa q = sh_hfa_target(p, 1.5);
+    double ex = hooked ? 35.0 : 3.5;
+    double ey = hooked ? 45.0 : 4.5;
+    int64_t m = 0;
+    if (q.x == ex) m |= 1;
+    if (q.y == ey) m |= 2;
+    return m;
+}
+
+int64_t sh_form_seen_get(void) { return sh_form_seen; }
+int64_t sh_form_pipeline_get(void) { return sh_form_pipeline_hits; }
+
+// P11.3: double argument + double return through the snapshot layer.
+extern double sh_snap_arg_d(void*, int64_t);extern void sh_snap_set_arg_d(void*, int64_t, double);
+extern double sh_snap_call_orig_d(void*);
+extern void sh_snap_set_fret(void*, double);
+
+__attribute__((noinline)) double sh_snapd_target(double x, double y) {
+    volatile double v = x + y;
+    return v * 2.0;
+}
+int64_t sh_snapd_replace(void* p) {
+    double x = sh_snap_arg_d(p, 0);
+    double y = sh_snap_arg_d(p, 1);
+    sh_snap_set_arg_d(p, 0, x + 100.0);
+    sh_snap_set_arg_d(p, 1, y + 200.0);
+    double r = sh_snap_call_orig_d(p);
+    sh_snap_set_fret(p, r + 0.5);
+    return 0;
+}
+int64_t sh_snapd_target_addr(void) { return (int64_t)(uintptr_t)&sh_snapd_target; }
+int64_t sh_snapd_replace_addr(void) { return (int64_t)(uintptr_t)&sh_snapd_replace; }
+int64_t sh_snapd_check(int64_t hooked) {
+    double r = sh_snapd_target(1.5, 2.5);
+    if (!hooked) return r == 8.0 ? 1 : 0;
+    return r == 608.5 ? 1 : (1000 + (int64_t)(r * 10.0));
+}
+}
+
+bind C fun sh_dev_target(x: i64): i64
+bind C fun sh_dev_replace(x: i64): i64
+bind C fun sh_dev_captured_slot(): ptr
+bind C fun sh_dev_getpid(): i64
+bind C fun sh_form_target(x: i64): i64
+bind C fun sh_form_before4(a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_form_after5(a0: i64, a1: i64, a2: i64, a3: i64, r: i64): i64
+bind C fun sh_form_around5(a0: i64, a1: i64, a2: i64, a3: i64, orig: i64): i64
+bind C fun sh_form_cond4(a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_form_pipe4(a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_form_onion5(a0: i64, a1: i64, a2: i64, a3: i64, orig: i64): i64
+bind C fun sh_triple_target_addr(): i64
+bind C fun sh_triple_replace_addr(): i64
+bind C fun sh_hfa_target_addr(): i64
+bind C fun sh_hfa_replace_addr(): i64
+bind C fun sh_set_triple_orig(p: i64): void
+bind C fun sh_set_hfa_orig(p: i64): void
+bind C fun sh_triple_check(a: i64, b: i64, c: i64, k: i64, ea: i64, eb: i64, ec: i64): i64
+bind C fun sh_hfa_check(hooked: i64): i64
+bind C fun sh_form_seen_get(): i64
+bind C fun sh_form_pipeline_get(): i64
+bind C fun sh_snapd_target_addr(): i64
+bind C fun sh_snapd_replace_addr(): i64
+bind C fun sh_snapd_check(hooked: i64): i64
+
+fun sig1(): Sig {
+    val s = Sig(RetKind.Int, hostAbi())
+    s.addArg(ARG_INT)
+    ret s
+}
+
+fun sigD(): Sig {
+    val s = Sig(RetKind.Float, hostAbi())
+    s.addArg(ARG_F64)
+    s.addArg(ARG_F64)
+    ret s
+}
+
+typealias UnaryFn = (i64) -> i64
+
+fun main(): void {
+    val fp = sh_dev_target as UnaryFn
+    val id = hook(sh_dev_target as cfnptr, sh_dev_replace as cfnptr)
+    println("inline-hook=" + fp(5))
+    val orig = origOf(id) as UnaryFn
+    println("inline-orig=" + orig(5))
+    println("inline-unhook=" + unhook(id))
+    println("inline-after=" + fp(5))
+
+    val id2 = hookWithOrig(sh_dev_target as cfnptr, sh_dev_replace as cfnptr, sh_dev_captured_slot())
+    println("withorig=" + fp(7))
+    println("unhook2=" + unhook(id2))
+
+    val id3 = instrument(sh_dev_target as cfnptr, sh_dev_replace as cfnptr)
+    println("instrument=" + fp(9))
+    println("unhook3=" + unhook(id3))
+
+    val realPid = processId()
+    val pidFn = resolveSymbol("", "getpid", "").addr as cfnptr
+    val id4 = hookPlt(pidFn, sh_dev_getpid as cfnptr)
+    println("plt=" + processId())
+    println("plt-unhook=" + unhook(id4))
+    println("plt-restored=" + (processId() == realPid))
+
+    val ftarget = sh_form_target as cfnptr
+    val ffp = sh_form_target as UnaryFn
+    val b = hookBefore(ftarget, sh_form_before4 as cfnptr)
+    println("before=" + ffp(5) + " seen=" + sh_form_seen_get())
+    println("unhook-before=" + unhookForm(b))
+    println("after-unhook=" + ffp(5))
+
+    val a = hookAfter(ftarget, sh_form_after5 as cfnptr, sig1())
+    println("after=" + ffp(5))
+    println("unhook-after=" + unhookForm(a))
+
+    val ar = hookAround(ftarget, sh_form_around5 as cfnptr, sig1())
+    println("around=" + ffp(5))
+    println("unhook-around=" + unhookForm(ar))
+
+    val ar2 = hookAround(ftarget, sh_form_around5 as cfnptr, sig1())
+    println("around-skip=" + ffp(101))
+    println("unhook-around2=" + unhookForm(ar2))
+
+    val c = hookCondition(ftarget, sh_form_cond4 as cfnptr)
+    println("cond=" + ffp(5))
+    println("unhook-cond=" + unhookForm(c))
+
+    val c2 = hookCondition(ftarget, sh_form_cond4 as cfnptr)
+    println("cond-skip=" + ffp(-5))
+    println("unhook-cond2=" + unhookForm(c2))
+
+    val p1 = hookPipeline(ftarget, sh_form_pipe4 as cfnptr)
+    val p2 = hookPipeline(ftarget, sh_form_pipe4 as cfnptr)
+    println("pipeline=" + ffp(5) + " hits=" + sh_form_pipeline_get())
+    println("unhook-p2=" + unhookForm(p2))
+    println("unhook-p1=" + unhookForm(p1))
+
+    // P10.1/P10.2: aggregate argument + hidden-pointer return + HFA.
+    val tid = hook(sh_triple_target_addr() as cfnptr, sh_triple_replace_addr() as cfnptr)
+    sh_set_triple_orig(origOf(tid) as i64)
+    val tm = sh_triple_check(1, 2, 3, 5, 1006, 2012, 3018)
+    println("struct-a=" + (tm & 1) + " struct-b=" + ((tm >> 1) & 1) + " struct-c=" + ((tm >> 2) & 1))
+    println("struct-unhook=" + unhook(tid))
+    val tm2 = sh_triple_check(1, 2, 3, 5, 6, 12, 18)
+    println("struct-after=" + (tm2 & 1) + "/" + ((tm2 >> 1) & 1) + "/" + ((tm2 >> 2) & 1))
+
+    val hid = hook(sh_hfa_target_addr() as cfnptr, sh_hfa_replace_addr() as cfnptr)
+    sh_set_hfa_orig(origOf(hid) as i64)
+    val hm = sh_hfa_check(1)
+    println("hfa-x=" + (hm & 1) + " hfa-y=" + ((hm >> 1) & 1))
+    println("hfa-unhook=" + unhook(hid))
+    val hm2 = sh_hfa_check(0)
+    println("hfa-after=" + (hm2 & 1) + "/" + ((hm2 >> 1) & 1))
+
+    val o1 = hookOnion(ftarget, sh_form_onion5 as cfnptr)
+    val o2 = hookOnion(ftarget, sh_form_onion5 as cfnptr)
+    println("onion=" + ffp(5))
+    println("unhook-o2=" + unhookForm(o2))
+    println("unhook-o1=" + unhookForm(o1))
+
+    // P11.3: double argument + double return through the snapshot layer.
+    val sd = hookAroundSnap(sh_snapd_target_addr() as cfnptr, sh_snapd_replace_addr() as cfnptr, sigD())
+    println("snapd=" + sh_snapd_check(1))
+    println("snapd-unhook=" + unhookForm(sd))
+    println("snapd-after=" + sh_snapd_check(0))
+}

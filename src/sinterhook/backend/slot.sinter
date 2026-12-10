@@ -1,0 +1,1394 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// Native function-slot backend: installs a generated trampoline in a
+// function-pointer slot and restores the original pointer on uninstall.
+// Target function bytes are never rewritten.
+//
+// This is the only place the slot table and trampolines live; the dispatcher
+// in `core.sinter` talks to it through the `slot*` wrappers below.
+
+module sinterhook.backend.slot
+
+embed C {
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+static void sh_hook_sleep_ms_impl(int64_t ms) { Sleep((DWORD)ms); }
+#else
+#include <time.h>
+#include <unistd.h>
+#include <sys/mman.h>
+static void sh_hook_sleep_ms_impl(int64_t ms) {
+    struct timespec ts;
+    if (ms <= 0) return;
+    ts.tv_sec = (time_t)(ms / 1000);
+    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    nanosleep(&ts, NULL);
+}
+#endif
+
+#define SH_HOOK_MAX_SLOTS 256
+#define SH_HOOK_MAX_TRAMPS 64
+
+typedef int64_t (*sh_hook_target_fn)(int64_t, int64_t, int64_t, int64_t);
+typedef int64_t (*sh_hook_dispatch_fn)(void*, void*, void*, int64_t, int64_t, int64_t, int64_t);
+
+typedef struct sh_hook_slot {
+    sh_hook_target_fn orig;
+    sh_hook_target_fn tramp;
+    void* ctx;
+    int used;
+    int installed;
+    void* replace;
+    int64_t form;
+    int64_t inlineIndex;
+    void* thunkTarget;
+    int64_t sigKey;
+    int64_t layerHead;
+    int64_t layerTail;
+    int64_t layerCount;
+    int snap;
+    int retFp;
+    int msAbi;
+    int64_t fpMask;
+} sh_hook_slot;
+
+extern int64_t sh_inline_install(void* target, void* replacement);
+extern int64_t sh_inline_uninstall(int64_t index);
+extern int64_t sh_inline_tramp(int64_t index);
+
+static sh_hook_slot sh_hook_slots[SH_HOOK_MAX_SLOTS];
+
+extern int64_t sh_sinterhook_dispatch(void*, void*, void*, int64_t, int64_t, int64_t, int64_t);
+
+static int64_t sh_hook_tramp_0(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[0];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_1(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[1];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_2(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[2];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_3(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[3];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[4];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_5(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[5];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_6(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[6];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_7(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[7];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_8(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[8];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_9(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[9];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_10(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[10];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_11(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[11];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_12(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[12];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_13(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[13];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_14(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[14];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_15(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[15];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_16(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[16];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_17(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[17];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_18(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[18];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_19(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[19];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_20(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[20];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_21(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[21];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_22(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[22];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_23(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[23];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_24(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[24];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_25(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[25];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_26(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[26];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_27(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[27];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_28(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[28];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_29(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[29];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_30(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[30];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_31(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[31];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_32(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[32];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_33(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[33];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_34(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[34];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_35(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[35];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_36(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[36];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_37(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[37];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_38(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[38];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_39(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[39];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_40(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[40];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_41(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[41];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_42(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[42];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_43(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[43];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_44(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[44];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_45(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[45];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_46(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[46];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_47(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[47];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_48(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[48];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_49(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[49];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_50(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[50];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_51(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[51];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_52(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[52];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_53(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[53];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_54(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[54];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_55(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[55];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_56(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[56];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_57(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[57];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_58(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[58];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_59(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[59];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_60(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[60];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_61(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[61];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_62(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[62];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+static int64_t sh_hook_tramp_63(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[63];
+    return sh_sinterhook_dispatch(s->ctx, (void*)(uintptr_t)s->orig, (void*)(uintptr_t)s->orig, a0, a1, a2, a3);
+}
+
+static sh_hook_target_fn sh_hook_tramp_for(int64_t index) {
+    switch (index) {
+        case 0: return sh_hook_tramp_0;
+        case 1: return sh_hook_tramp_1;
+        case 2: return sh_hook_tramp_2;
+        case 3: return sh_hook_tramp_3;
+        case 4: return sh_hook_tramp_4;
+        case 5: return sh_hook_tramp_5;
+        case 6: return sh_hook_tramp_6;
+        case 7: return sh_hook_tramp_7;
+        case 8: return sh_hook_tramp_8;
+        case 9: return sh_hook_tramp_9;
+        case 10: return sh_hook_tramp_10;
+        case 11: return sh_hook_tramp_11;
+        case 12: return sh_hook_tramp_12;
+        case 13: return sh_hook_tramp_13;
+        case 14: return sh_hook_tramp_14;
+        case 15: return sh_hook_tramp_15;
+        case 16: return sh_hook_tramp_16;
+        case 17: return sh_hook_tramp_17;
+        case 18: return sh_hook_tramp_18;
+        case 19: return sh_hook_tramp_19;
+        case 20: return sh_hook_tramp_20;
+        case 21: return sh_hook_tramp_21;
+        case 22: return sh_hook_tramp_22;
+        case 23: return sh_hook_tramp_23;
+        case 24: return sh_hook_tramp_24;
+        case 25: return sh_hook_tramp_25;
+        case 26: return sh_hook_tramp_26;
+        case 27: return sh_hook_tramp_27;
+        case 28: return sh_hook_tramp_28;
+        case 29: return sh_hook_tramp_29;
+        case 30: return sh_hook_tramp_30;
+        case 31: return sh_hook_tramp_31;
+        case 32: return sh_hook_tramp_32;
+        case 33: return sh_hook_tramp_33;
+        case 34: return sh_hook_tramp_34;
+        case 35: return sh_hook_tramp_35;
+        case 36: return sh_hook_tramp_36;
+        case 37: return sh_hook_tramp_37;
+        case 38: return sh_hook_tramp_38;
+        case 39: return sh_hook_tramp_39;
+        case 40: return sh_hook_tramp_40;
+        case 41: return sh_hook_tramp_41;
+        case 42: return sh_hook_tramp_42;
+        case 43: return sh_hook_tramp_43;
+        case 44: return sh_hook_tramp_44;
+        case 45: return sh_hook_tramp_45;
+        case 46: return sh_hook_tramp_46;
+        case 47: return sh_hook_tramp_47;
+        case 48: return sh_hook_tramp_48;
+        case 49: return sh_hook_tramp_49;
+        case 50: return sh_hook_tramp_50;
+        case 51: return sh_hook_tramp_51;
+        case 52: return sh_hook_tramp_52;
+        case 53: return sh_hook_tramp_53;
+        case 54: return sh_hook_tramp_54;
+        case 55: return sh_hook_tramp_55;
+        case 56: return sh_hook_tramp_56;
+        case 57: return sh_hook_tramp_57;
+        case 58: return sh_hook_tramp_58;
+        case 59: return sh_hook_tramp_59;
+        case 60: return sh_hook_tramp_60;
+        case 61: return sh_hook_tramp_61;
+        case 62: return sh_hook_tramp_62;
+        case 63: return sh_hook_tramp_63;
+        default: return NULL;
+    }
+}
+
+
+// Form-layer thunks: one per cached signature/target pair.  Every registration
+// with the same signature on the same target reuses the same thunk and only
+// appends a dispatch layer.
+#define SH_FORM_MAX_REGS 256
+static void* sh_form_reg_replace[SH_FORM_MAX_REGS];
+static int64_t sh_form_reg_form[SH_FORM_MAX_REGS];
+static int64_t sh_form_reg_next[SH_FORM_MAX_REGS];
+static int sh_form_reg_used[SH_FORM_MAX_REGS];
+static int64_t sh_chain_slot = -1;
+static int64_t sh_chain_index = -1;
+
+static int64_t sh_form_reg_alloc(void) {
+    for (int64_t i = 0; i < SH_FORM_MAX_REGS; i++) {
+        if (!sh_form_reg_used[i]) {
+            sh_form_reg_used[i] = 1;
+            sh_form_reg_next[i] = -1;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int64_t sh_form_run_from(int64_t slot, int64_t idx, int64_t a0, int64_t a1, int64_t a2, int64_t a3);
+
+static int64_t sh_chain_next(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    return sh_form_run_from(sh_chain_slot, sh_chain_index, a0, a1, a2, a3);
+}
+
+static int64_t sh_form_run_from(int64_t slot, int64_t idx, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (idx < 0) return s->orig ? s->orig(a0, a1, a2, a3) : 0;
+    sh_hook_target_fn repl = (sh_hook_target_fn)sh_form_reg_replace[idx];
+    int64_t next = sh_form_reg_next[idx];
+    int64_t form = sh_form_reg_form[idx];
+    if (!repl) return sh_form_run_from(slot, next, a0, a1, a2, a3);
+    if (form == 1) { /* after */
+        int64_t r = sh_form_run_from(slot, next, a0, a1, a2, a3);
+        return ((int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t))repl)(a0, a1, a2, a3, r);
+    }
+    if (form == 2 || form == 5) { /* around / onion */
+        int64_t savedSlot = sh_chain_slot;
+        int64_t savedIndex = sh_chain_index;
+        sh_chain_slot = slot;
+        sh_chain_index = next;
+        int64_t r = ((int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t))repl)(
+            a0, a1, a2, a3, (int64_t)(uintptr_t)sh_chain_next);
+        sh_chain_slot = savedSlot;
+        sh_chain_index = savedIndex;
+        return r;
+    }
+    if (form == 3) { /* condition */
+        if (repl(a0, a1, a2, a3) == 0) return 0;
+        return sh_form_run_from(slot, next, a0, a1, a2, a3);
+    }
+    /* before / pipeline */
+    repl(a0, a1, a2, a3);
+    return sh_form_run_from(slot, next, a0, a1, a2, a3);
+}
+
+static int64_t sh_form_run(int64_t slot, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    return sh_form_run_from(slot, sh_hook_slots[slot].layerHead, a0, a1, a2, a3);
+}
+static int64_t sh_form_thunk_0(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(0, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_1(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(1, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_2(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(2, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_3(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(3, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(4, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_5(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(5, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_6(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(6, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_7(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(7, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_8(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(8, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_9(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(9, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_10(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(10, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_11(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(11, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_12(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(12, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_13(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(13, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_14(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(14, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_15(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(15, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_16(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(16, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_17(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(17, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_18(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(18, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_19(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(19, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_20(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(20, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_21(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(21, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_22(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(22, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_23(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(23, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_24(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(24, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_25(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(25, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_26(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(26, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_27(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(27, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_28(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(28, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_29(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(29, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_30(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(30, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_31(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(31, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_32(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(32, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_33(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(33, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_34(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(34, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_35(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(35, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_36(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(36, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_37(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(37, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_38(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(38, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_39(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(39, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_40(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(40, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_41(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(41, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_42(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(42, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_43(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(43, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_44(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(44, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_45(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(45, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_46(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(46, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_47(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(47, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_48(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(48, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_49(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(49, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_50(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(50, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_51(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(51, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_52(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(52, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_53(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(53, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_54(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(54, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_55(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(55, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_56(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(56, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_57(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(57, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_58(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(58, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_59(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(59, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_60(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(60, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_61(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(61, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_62(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(62, a0, a1, a2, a3); }
+static int64_t sh_form_thunk_63(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return sh_form_run(63, a0, a1, a2, a3); }
+static sh_hook_target_fn sh_form_thunks[SH_HOOK_MAX_TRAMPS] = {
+    sh_form_thunk_0, sh_form_thunk_1, sh_form_thunk_2, sh_form_thunk_3, sh_form_thunk_4, sh_form_thunk_5, sh_form_thunk_6, sh_form_thunk_7,
+    sh_form_thunk_8, sh_form_thunk_9, sh_form_thunk_10, sh_form_thunk_11, sh_form_thunk_12, sh_form_thunk_13, sh_form_thunk_14, sh_form_thunk_15,
+    sh_form_thunk_16, sh_form_thunk_17, sh_form_thunk_18, sh_form_thunk_19, sh_form_thunk_20, sh_form_thunk_21, sh_form_thunk_22, sh_form_thunk_23,
+    sh_form_thunk_24, sh_form_thunk_25, sh_form_thunk_26, sh_form_thunk_27, sh_form_thunk_28, sh_form_thunk_29, sh_form_thunk_30, sh_form_thunk_31,
+    sh_form_thunk_32, sh_form_thunk_33, sh_form_thunk_34, sh_form_thunk_35, sh_form_thunk_36, sh_form_thunk_37, sh_form_thunk_38, sh_form_thunk_39,
+    sh_form_thunk_40, sh_form_thunk_41, sh_form_thunk_42, sh_form_thunk_43, sh_form_thunk_44, sh_form_thunk_45, sh_form_thunk_46, sh_form_thunk_47,
+    sh_form_thunk_48, sh_form_thunk_49, sh_form_thunk_50, sh_form_thunk_51, sh_form_thunk_52, sh_form_thunk_53, sh_form_thunk_54, sh_form_thunk_55,
+    sh_form_thunk_56, sh_form_thunk_57, sh_form_thunk_58, sh_form_thunk_59, sh_form_thunk_60, sh_form_thunk_61, sh_form_thunk_62, sh_form_thunk_63,
+};
+
+// --- register snapshot entry (P11.2) ---------------------------------------
+// A snapshot hook receives the integer argument registers in arg[0..7] and the
+// floating-point registers in farg[0..7], in their own sequences (they never
+// share an index).  The replacement has the signature int64_t (*)(void* snap)
+// and reads/writes it through the sh_snap_* accessors below.
+
+int64_t sh_hook_slot_alloc(void* fn);
+int64_t sh_hook_slot_release(int64_t index);
+
+typedef struct sh_snap {
+    int64_t arg[8];
+    double farg[8];
+    int64_t ret;
+    double fret;
+    int64_t retPtr;
+    int64_t sp;
+    int64_t slot;
+    int64_t thisVal;   /* i386 thiscall: ECX, never an arg ordinal */
+    int64_t popBytes;  /* i386: callee-popped argument bytes, 0 = caller */
+} sh_snap;
+
+static int64_t sh_snap_chain_slot = -1;
+static int64_t sh_snap_chain_index = -1;
+
+static int64_t sh_snap_orig_i(int64_t slot, sh_snap* p);
+static double sh_snap_orig_d(int64_t slot, sh_snap* p);
+static void sh_snap_run_from(int64_t slot, int64_t idx, sh_snap* p);
+
+int64_t sh_snap_arg(void* vp, int64_t i) {
+    sh_snap* p = (sh_snap*)vp;
+    if (!p || i < 0 || i >= 8) return 0;
+    return p->arg[i];
+}
+void sh_snap_set_arg(void* vp, int64_t i, int64_t v) {
+    sh_snap* p = (sh_snap*)vp;
+    if (p && i >= 0 && i < 8) p->arg[i] = v;
+}
+double sh_snap_farg(void* vp, int64_t i) {
+    sh_snap* p = (sh_snap*)vp;
+    if (!p || i < 0 || i >= 8) return 0.0;
+    return p->farg[i];
+}
+void sh_snap_set_farg(void* vp, int64_t i, double v) {
+    sh_snap* p = (sh_snap*)vp;
+    if (p && i >= 0 && i < 8) p->farg[i] = v;
+}
+// Double argument by ordinal.  Under soft-float AAPCS a double occupies an
+// even/odd integer register pair, under hard-float it lives in d(2i)/d(2i+1)
+// (the farg slots).  Mixed integer/double signatures interleave, so this
+// Soft-float ARM passes a double in an aligned pair of core registers, which
+// lands in exactly one int64 argument slot, so double i maps to arg[i].  A
+// preceding integer argument shifts the pair by one register and breaks this
+// ordinal view; callers that mix must use the raw arg slots.
+double sh_snap_arg_d(void* vp, int64_t i) {
+    sh_snap* p = (sh_snap*)vp;
+    if (!p || i < 0 || i >= 8) return 0.0;
+#if defined(__arm__) && !defined(__ARM_PCS_VFP)
+    uint64_t bits = (uint64_t)p->arg[i];
+    double d;
+    memcpy(&d, &bits, sizeof d);
+    return d;
+#else
+    return p->farg[i];
+#endif
+}
+void sh_snap_set_arg_d(void* vp, int64_t i, double v) {
+    sh_snap* p = (sh_snap*)vp;
+    if (!p || i < 0 || i >= 8) return;
+#if defined(__arm__) && !defined(__ARM_PCS_VFP)
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    p->arg[i] = (int64_t)bits;
+#else
+    p->farg[i] = v;
+#endif
+}
+int64_t sh_snap_ret(void* vp) { sh_snap* p = (sh_snap*)vp; return p ? p->ret : 0; }
+void sh_snap_set_ret(void* vp, int64_t v) { sh_snap* p = (sh_snap*)vp; if (p) p->ret = v; }
+double sh_snap_fret(void* vp) { sh_snap* p = (sh_snap*)vp; return p ? p->fret : 0.0; }
+void sh_snap_set_fret(void* vp, double v) { sh_snap* p = (sh_snap*)vp; if (p) p->fret = v; }
+int64_t sh_snap_ret_ptr(void* vp) { sh_snap* p = (sh_snap*)vp; return p ? p->retPtr : 0; }
+
+int64_t sh_snap_call_orig(void* vp) {
+    sh_snap* p = (sh_snap*)vp;
+    if (!p) return 0;
+    sh_snap_run_from(sh_snap_chain_slot, sh_snap_chain_index, p);
+    return p->ret;
+}
+double sh_snap_call_orig_d(void* vp) {
+    sh_snap* p = (sh_snap*)vp;
+    if (!p) return 0.0;
+    sh_snap_run_from(sh_snap_chain_slot, sh_snap_chain_index, p);
+    return p->fret;
+}
+
+static int64_t sh_snap_invoke(int64_t repl, int64_t slot, int64_t next, sh_snap* p) {
+    int64_t ss = sh_snap_chain_slot;
+    int64_t si = sh_snap_chain_index;
+    sh_snap_chain_slot = slot;
+    sh_snap_chain_index = next;
+    int64_t r = ((int64_t (*)(void*))repl)(p);
+    sh_snap_chain_slot = ss;
+    sh_snap_chain_index = si;
+    return r;
+}
+
+static void sh_snap_run_from(int64_t slot, int64_t idx, sh_snap* p) {
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (idx < 0) {
+        if (s->retFp) p->fret = sh_snap_orig_d(slot, p);
+        else p->ret = sh_snap_orig_i(slot, p);
+        return;
+    }
+    int64_t form = sh_form_reg_form[idx];
+    int64_t next = sh_form_reg_next[idx];
+    int64_t repl = (int64_t)(uintptr_t)sh_form_reg_replace[idx];
+    if (!repl) { sh_snap_run_from(slot, next, p); return; }
+    if (form == 1) { /* after */
+        sh_snap_run_from(slot, next, p);
+        sh_snap_invoke(repl, slot, next, p);
+        return;
+    }
+    if (form == 2 || form == 5) { /* around / onion */
+        p->ret = sh_snap_invoke(repl, slot, next, p);
+        return;
+    }
+    if (form == 3) { /* condition */
+        if (sh_snap_invoke(repl, slot, next, p) == 0) return;
+        sh_snap_run_from(slot, next, p);
+        return;
+    }
+    /* before / pipeline */
+    sh_snap_invoke(repl, slot, next, p);
+    sh_snap_run_from(slot, next, p);
+}
+
+__attribute__((used)) static void sh_snap_run(int64_t slot, void* vp) {
+    sh_snap* p = (sh_snap*)vp;
+    p->slot = slot;
+    sh_snap_run_from(slot, sh_hook_slots[slot].layerHead, p);
+#if defined(__arm__) && !defined(__ARM_PCS_VFP)
+    // The naked entry reads r0+r1 from the fret field.  For an integer return
+    // mirror ret there so both return classes share one load sequence.
+    if (!sh_hook_slots[slot].retFp) {
+        uint32_t lo = (uint32_t)p->ret;
+        uint32_t hi = 0;
+        memcpy(&p->fret, &lo, sizeof(lo));
+        memcpy(((unsigned char*)&p->fret) + 4, &hi, sizeof(hi));
+    }
+#endif
+}
+
+// Integer arguments travel in their own register sequence and floating-point
+// arguments in theirs, so one generic prototype reproduces the register
+// assignment of any concrete signature (declarative-style, mismatched prototypes are
+// UB).  Arguments that overflow into the stack are not bridged yet.
+static int64_t sh_snap_orig_i(int64_t slot, sh_snap* p) {
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (!s->orig) return 0;
+#if defined(__aarch64__)
+    typedef int64_t (*gen_fn)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                              double, double, double, double, double, double, double, double);
+    gen_fn f = (gen_fn)(void*)s->orig;
+    return f(p->arg[0], p->arg[1], p->arg[2], p->arg[3], p->arg[4], p->arg[5], p->arg[6], p->arg[7],
+             p->farg[0], p->farg[1], p->farg[2], p->farg[3], p->farg[4], p->farg[5], p->farg[6], p->farg[7]);
+#elif defined(__x86_64__)
+    if (s->msAbi) {
+        typedef int64_t (__attribute__((ms_abi)) *ms_fn)(int64_t, int64_t, int64_t, int64_t,
+                                                         double, double, double, double);
+        ms_fn mf = (ms_fn)(void*)s->orig;
+        return mf(p->arg[0], p->arg[1], p->arg[2], p->arg[3],
+                  p->farg[0], p->farg[1], p->farg[2], p->farg[3]);
+    }
+    typedef int64_t (*gen_fn)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                              double, double, double, double, double, double, double, double);
+    gen_fn f = (gen_fn)(void*)s->orig;
+    return f(p->arg[0], p->arg[1], p->arg[2], p->arg[3], p->arg[4], p->arg[5],
+             p->farg[0], p->farg[1], p->farg[2], p->farg[3], p->farg[4], p->farg[5], p->farg[6], p->farg[7]);
+#elif defined(__i386__)
+    typedef int64_t (*gen_fn)(int32_t, int32_t, int32_t, int32_t,
+                              int32_t, int32_t, int32_t, int32_t);
+    gen_fn f = (gen_fn)(void*)s->orig;
+    return f((int32_t)p->arg[0], (int32_t)p->arg[1], (int32_t)p->arg[2], (int32_t)p->arg[3],
+             (int32_t)p->arg[4], (int32_t)p->arg[5], (int32_t)p->arg[6], (int32_t)p->arg[7]);
+#else
+    typedef int64_t (*gen_fn)(int32_t, int32_t, int32_t, int32_t);
+    gen_fn f = (gen_fn)(void*)s->orig;
+    uint32_t w[4] = {0, 0, 0, 0};
+    int n = 0;
+    for (int i = 0; i < 8 && n < 4; i++) {
+        uint64_t v = (uint64_t)p->arg[i];
+        int code = (int)((s->fpMask >> (2 * i)) & 3);
+        if (code == 2) { /* F64: two core registers */
+            w[n++] = (uint32_t)v;
+            if (n < 4) w[n++] = (uint32_t)(v >> 32);
+        } else { /* integer or F32: one core register */
+            w[n++] = (uint32_t)v;
+        }
+    }
+    return f((int32_t)w[0], (int32_t)w[1], (int32_t)w[2], (int32_t)w[3]);
+#endif
+}
+
+static double sh_snap_orig_d(int64_t slot, sh_snap* p) {
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (!s->orig) return 0.0;
+#if defined(__aarch64__)
+    typedef double (*gen_fn)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                             double, double, double, double, double, double, double, double);
+#elif defined(__x86_64__)
+    if (s->msAbi) {
+        typedef double (__attribute__((ms_abi)) *ms_fn)(int64_t, int64_t, int64_t, int64_t,
+                                                        double, double, double, double);
+        ms_fn mf = (ms_fn)(void*)s->orig;
+        return mf(p->arg[0], p->arg[1], p->arg[2], p->arg[3],
+                  p->farg[0], p->farg[1], p->farg[2], p->farg[3]);
+    }
+    typedef double (*gen_fn)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                             double, double, double, double, double, double, double, double);
+#else
+    typedef double (*gen_fn)(int32_t, int32_t, int32_t, int32_t);
+#endif
+    gen_fn f = (gen_fn)(void*)s->orig;
+#if defined(__aarch64__)
+    return f(p->arg[0], p->arg[1], p->arg[2], p->arg[3], p->arg[4], p->arg[5], p->arg[6], p->arg[7],
+             p->farg[0], p->farg[1], p->farg[2], p->farg[3], p->farg[4], p->farg[5], p->farg[6], p->farg[7]);
+#elif defined(__x86_64__)
+    return f(p->arg[0], p->arg[1], p->arg[2], p->arg[3], p->arg[4], p->arg[5],
+             p->farg[0], p->farg[1], p->farg[2], p->farg[3], p->farg[4], p->farg[5], p->farg[6], p->farg[7]);
+#elif defined(__i386__)
+    typedef double (*gen_fn)(int32_t, int32_t, int32_t, int32_t,
+                             int32_t, int32_t, int32_t, int32_t);
+    gen_fn f = (gen_fn)(void*)s->orig;
+    return f((int32_t)p->arg[0], (int32_t)p->arg[1], (int32_t)p->arg[2], (int32_t)p->arg[3],
+             (int32_t)p->arg[4], (int32_t)p->arg[5], (int32_t)p->arg[6], (int32_t)p->arg[7]);
+#else
+    uint32_t w[4] = {0, 0, 0, 0};
+    int n = 0;
+    for (int i = 0; i < 8 && n < 4; i++) {
+        uint64_t v = (uint64_t)p->arg[i];
+        int code = (int)((s->fpMask >> (2 * i)) & 3);
+        if (code == 2) {
+            w[n++] = (uint32_t)v;
+            if (n < 4) w[n++] = (uint32_t)(v >> 32);
+        } else {
+            w[n++] = (uint32_t)v;
+        }
+    }
+    return f((int32_t)w[0], (int32_t)w[1], (int32_t)w[2], (int32_t)w[3]);
+#endif
+}
+
+#if defined(__x86_64__)
+// snap layout: arg[0..7] 0..63, farg[0..7] 64..127, ret 128, fret 136,
+//              retPtr 144, sp 152, slot 160; frame 168 bytes (16-aligned call).
+#define SH_SNAP_ENTRY(N) \
+__attribute__((naked)) static void sh_snap_entry_##N(void) { \
+    __asm__ volatile( \
+        "subq $168, %rsp\n\t" \
+        "movq %rdi, 0(%rsp)\n\t" "movq %rsi, 8(%rsp)\n\t" \
+        "movq %rdx, 16(%rsp)\n\t" "movq %rcx, 24(%rsp)\n\t" \
+        "movq %r8, 32(%rsp)\n\t" "movq %r9, 40(%rsp)\n\t" \
+        "movq $0, 48(%rsp)\n\t" "movq $0, 56(%rsp)\n\t" \
+        "movsd %xmm0, 64(%rsp)\n\t" "movsd %xmm1, 72(%rsp)\n\t" \
+        "movsd %xmm2, 80(%rsp)\n\t" "movsd %xmm3, 88(%rsp)\n\t" \
+        "movsd %xmm4, 96(%rsp)\n\t" "movsd %xmm5, 104(%rsp)\n\t" \
+        "movsd %xmm6, 112(%rsp)\n\t" "movsd %xmm7, 120(%rsp)\n\t" \
+        "leaq 176(%rsp), %rax\n\t" "movq %rax, 152(%rsp)\n\t" \
+        "movq %rsp, %rsi\n\t" \
+        "movl $" #N ", %edi\n\t" \
+        "call sh_snap_run\n\t" \
+        "movq 128(%rsp), %rax\n\t" \
+        "movsd 136(%rsp), %xmm0\n\t" \
+        "addq $168, %rsp\n\t" \
+        "ret\n\t"); \
+}
+// Microsoft x64: rcx/rdx/r8/r9 + xmm0-3, 32-byte shadow space owned by the
+// caller.  rdi/rsi and xmm6-15 are callee-saved in this ABI but caller-saved
+// in SysV, so the entry preserves them around the SysV helper call.
+// snap layout is unchanged; frame 344 = 168 snap + 16 rdi/rsi + 160 xmm6-15.
+#define SH_SNAP_MS_ENTRY(N) \
+__attribute__((naked)) static void sh_snap_ms_entry_##N(void) { \
+    __asm__ volatile( \
+        "subq $344, %rsp\n\t" \
+        "movq %rcx, 0(%rsp)\n\t" "movq %rdx, 8(%rsp)\n\t" \
+        "movq %r8, 16(%rsp)\n\t" "movq %r9, 24(%rsp)\n\t" \
+        "movq $0, 32(%rsp)\n\t" "movq $0, 40(%rsp)\n\t" \
+        "movq $0, 48(%rsp)\n\t" "movq $0, 56(%rsp)\n\t" \
+        "movsd %xmm0, 64(%rsp)\n\t" "movsd %xmm1, 72(%rsp)\n\t" \
+        "movsd %xmm2, 80(%rsp)\n\t" "movsd %xmm3, 88(%rsp)\n\t" \
+        "movq $0, 96(%rsp)\n\t" "movq $0, 104(%rsp)\n\t" \
+        "movq $0, 112(%rsp)\n\t" "movq $0, 120(%rsp)\n\t" \
+        "leaq 384(%rsp), %rax\n\t" "movq %rax, 152(%rsp)\n\t" \
+        "movq %rdi, 168(%rsp)\n\t" "movq %rsi, 176(%rsp)\n\t" \
+        "movdqu %xmm6, 184(%rsp)\n\t" "movdqu %xmm7, 200(%rsp)\n\t" \
+        "movdqu %xmm8, 216(%rsp)\n\t" "movdqu %xmm9, 232(%rsp)\n\t" \
+        "movdqu %xmm10, 248(%rsp)\n\t" "movdqu %xmm11, 264(%rsp)\n\t" \
+        "movdqu %xmm12, 280(%rsp)\n\t" "movdqu %xmm13, 296(%rsp)\n\t" \
+        "movdqu %xmm14, 312(%rsp)\n\t" "movdqu %xmm15, 328(%rsp)\n\t" \
+        "movq %rsp, %rsi\n\t" \
+        "movl $" #N ", %edi\n\t" \
+        "call sh_snap_run\n\t" \
+        "movq 128(%rsp), %rax\n\t" \
+        "movsd 136(%rsp), %xmm0\n\t" \
+        "movq 168(%rsp), %rdi\n\t" "movq 176(%rsp), %rsi\n\t" \
+        "movdqu 184(%rsp), %xmm6\n\t" "movdqu 200(%rsp), %xmm7\n\t" \
+        "movdqu 216(%rsp), %xmm8\n\t" "movdqu 232(%rsp), %xmm9\n\t" \
+        "movdqu 248(%rsp), %xmm10\n\t" "movdqu 264(%rsp), %xmm11\n\t" \
+        "movdqu 280(%rsp), %xmm12\n\t" "movdqu 296(%rsp), %xmm13\n\t" \
+        "movdqu 312(%rsp), %xmm14\n\t" "movdqu 328(%rsp), %xmm15\n\t" \
+        "addq $344, %rsp\n\t" \
+        "ret\n\t"); \
+}
+#elif defined(__aarch64__)
+// snap layout: arg 0..63, farg 64..127, ret 128, fret 136, retPtr 144,
+//              sp 152, slot 160; frame 176 bytes.
+#define SH_SNAP_ENTRY(N) \
+__attribute__((naked)) static void sh_snap_entry_##N(void) { \
+    __asm__ volatile( \
+        "sub sp, sp, #176\n\t" \
+        "stp x0, x1, [sp, #0]\n\t" "stp x2, x3, [sp, #16]\n\t" \
+        "stp x4, x5, [sp, #32]\n\t" "stp x6, x7, [sp, #48]\n\t" \
+        "str d0, [sp, #64]\n\t" "str d1, [sp, #72]\n\t" \
+        "str d2, [sp, #80]\n\t" "str d3, [sp, #88]\n\t" \
+        "str d4, [sp, #96]\n\t" "str d5, [sp, #104]\n\t" \
+        "str d6, [sp, #112]\n\t" "str d7, [sp, #120]\n\t" \
+        "str x8, [sp, #144]\n\t" \
+        "str x30, [sp, #168]\n\t" \
+        "add x9, sp, #176\n\t" "str x9, [sp, #152]\n\t" \
+        "add x1, sp, #0\n\t" \
+        "mov x0, #" #N "\n\t" \
+        "bl sh_snap_run\n\t" \
+        "ldr x0, [sp, #128]\n\t" \
+        "ldr d0, [sp, #136]\n\t" \
+        "ldr x30, [sp, #168]\n\t" \
+        "add sp, sp, #176\n\t" \
+        "ret\n\t"); \
+}
+#elif defined(__arm__)
+// snap layout: arg 0..63, farg 64..127, ret 128, fret 136, retPtr 144,
+//              sp 152, slot 160; frame 176 bytes.
+#if defined(__ARM_PCS_VFP)
+#define SH_ARM_VFP_STORE "add r12, sp, #64\n\t" "vstmia r12, {d0-d7}\n\t"
+#define SH_ARM_RET_LOAD "ldr r0, [sp, #128]\n\t" "ldr d0, [sp, #136]\n\t"
+#else
+#define SH_ARM_VFP_STORE ""
+// Soft-float: a double return travels in r0+r1.  sh_snap_run mirrors an
+// integer return into the low word of fret, so both cases load from there.
+#define SH_ARM_RET_LOAD "ldr r0, [sp, #136]\n\t" "ldr r1, [sp, #140]\n\t"
+#endif
+#define SH_SNAP_ENTRY(N) \
+__attribute__((naked)) static void sh_snap_entry_##N(void) { \
+    __asm__ volatile( \
+        "sub sp, sp, #176\n\t" \
+        "stmia sp, {r0-r3}\n\t" \
+        "mov r12, #0\n\t" \
+        "str r12, [sp, #136]\n\t" "str r12, [sp, #140]\n\t" \
+        "str lr, [sp, #168]\n\t" \
+        SH_ARM_VFP_STORE \
+        "mov r2, sp\n\t" \
+        "mov r1, #0\n\t" \
+        "mov r0, #" #N "\n\t" \
+        "bl sh_snap_run\n\t" \
+        SH_ARM_RET_LOAD \
+        "ldr lr, [sp, #168]\n\t" \
+        "add sp, sp, #176\n\t" \
+        "bx lr\n\t"); \
+}
+#elif defined(__i386__)
+// i386 cdecl entry.  Everything is on the stack: [esp] return address,
+// [esp+4..] arguments.  Snap layout is 168 bytes (all fields are int64_t, so
+// the offsets match every architecture); the frame adds ECX (this) and the
+// callee-pop byte count.  Only eax/edx are loaded on return: floating-point
+// returns are rejected at registration on i386 for now.
+#define SH_SNAP_ENTRY(N) \
+__attribute__((naked)) static void sh_snap_entry_##N(void) { \
+    __asm__ volatile( \
+        "subl $192, %esp\n\t" \
+        "movl %ecx, 168(%esp)\n\t" \
+        "movl %edi, 184(%esp)\n\t" \
+        "movl %esi, 188(%esp)\n\t" \
+        "movl $0, 176(%esp)\n\t" "movl $0, 180(%esp)\n\t" \
+        "xorl %eax, %eax\n\t" \
+        "leal 64(%esp), %edi\n\t" \
+        "movl $22, %ecx\n\t" \
+        "rep stosl\n\t" \
+        "leal 196(%esp), %esi\n\t" \
+        "movl %esp, %edi\n\t" \
+        "movl $16, %ecx\n\t" \
+        "1:\n\t" \
+        "movl (%esi), %eax\n\t" \
+        "movl %eax, (%edi)\n\t" \
+        "movl $0, 4(%edi)\n\t" \
+        "addl $4, %esi\n\t" \
+        "addl $8, %edi\n\t" \
+        "decl %ecx\n\t" \
+        "jnz 1b\n\t" \
+        "leal 196(%esp), %eax\n\t" \
+        "movl %eax, 152(%esp)\n\t" "movl $0, 156(%esp)\n\t" \
+        "movl $" #N ", 160(%esp)\n\t" "movl $0, 164(%esp)\n\t" \
+        "movl %esp, %eax\n\t" \
+        "subl $12, %esp\n\t" \
+        "movl $" #N ", 0(%esp)\n\t" \
+        "movl $0, 4(%esp)\n\t" \
+        "movl %eax, 8(%esp)\n\t" \
+        "call sh_snap_run\n\t" \
+        "addl $12, %esp\n\t" \
+        "addl $192, %esp\n\t" \
+        "movl -64(%esp), %eax\n\t" \
+        "movl -60(%esp), %edx\n\t" \
+        "movl -8(%esp), %edi\n\t" \
+        "movl -4(%esp), %esi\n\t" \
+        "ret\n\t"); \
+}
+#else
+#define SH_SNAP_ENTRY(N) \
+static void sh_snap_entry_##N(void) { }
+#endif
+
+SH_SNAP_ENTRY(0) SH_SNAP_ENTRY(1) SH_SNAP_ENTRY(2) SH_SNAP_ENTRY(3)
+SH_SNAP_ENTRY(4) SH_SNAP_ENTRY(5) SH_SNAP_ENTRY(6) SH_SNAP_ENTRY(7)
+SH_SNAP_ENTRY(8) SH_SNAP_ENTRY(9) SH_SNAP_ENTRY(10) SH_SNAP_ENTRY(11)
+SH_SNAP_ENTRY(12) SH_SNAP_ENTRY(13) SH_SNAP_ENTRY(14) SH_SNAP_ENTRY(15)
+SH_SNAP_ENTRY(16) SH_SNAP_ENTRY(17) SH_SNAP_ENTRY(18) SH_SNAP_ENTRY(19)
+SH_SNAP_ENTRY(20) SH_SNAP_ENTRY(21) SH_SNAP_ENTRY(22) SH_SNAP_ENTRY(23)
+SH_SNAP_ENTRY(24) SH_SNAP_ENTRY(25) SH_SNAP_ENTRY(26) SH_SNAP_ENTRY(27)
+SH_SNAP_ENTRY(28) SH_SNAP_ENTRY(29) SH_SNAP_ENTRY(30) SH_SNAP_ENTRY(31)
+SH_SNAP_ENTRY(32) SH_SNAP_ENTRY(33) SH_SNAP_ENTRY(34) SH_SNAP_ENTRY(35)
+SH_SNAP_ENTRY(36) SH_SNAP_ENTRY(37) SH_SNAP_ENTRY(38) SH_SNAP_ENTRY(39)
+SH_SNAP_ENTRY(40) SH_SNAP_ENTRY(41) SH_SNAP_ENTRY(42) SH_SNAP_ENTRY(43)
+SH_SNAP_ENTRY(44) SH_SNAP_ENTRY(45) SH_SNAP_ENTRY(46) SH_SNAP_ENTRY(47)
+SH_SNAP_ENTRY(48) SH_SNAP_ENTRY(49) SH_SNAP_ENTRY(50) SH_SNAP_ENTRY(51)
+SH_SNAP_ENTRY(52) SH_SNAP_ENTRY(53) SH_SNAP_ENTRY(54) SH_SNAP_ENTRY(55)
+SH_SNAP_ENTRY(56) SH_SNAP_ENTRY(57) SH_SNAP_ENTRY(58) SH_SNAP_ENTRY(59)
+SH_SNAP_ENTRY(60) SH_SNAP_ENTRY(61) SH_SNAP_ENTRY(62) SH_SNAP_ENTRY(63)
+
+#if defined(__x86_64__)
+SH_SNAP_MS_ENTRY(0) SH_SNAP_MS_ENTRY(1) SH_SNAP_MS_ENTRY(2) SH_SNAP_MS_ENTRY(3)
+SH_SNAP_MS_ENTRY(4) SH_SNAP_MS_ENTRY(5) SH_SNAP_MS_ENTRY(6) SH_SNAP_MS_ENTRY(7)
+SH_SNAP_MS_ENTRY(8) SH_SNAP_MS_ENTRY(9) SH_SNAP_MS_ENTRY(10) SH_SNAP_MS_ENTRY(11)
+SH_SNAP_MS_ENTRY(12) SH_SNAP_MS_ENTRY(13) SH_SNAP_MS_ENTRY(14) SH_SNAP_MS_ENTRY(15)
+SH_SNAP_MS_ENTRY(16) SH_SNAP_MS_ENTRY(17) SH_SNAP_MS_ENTRY(18) SH_SNAP_MS_ENTRY(19)
+SH_SNAP_MS_ENTRY(20) SH_SNAP_MS_ENTRY(21) SH_SNAP_MS_ENTRY(22) SH_SNAP_MS_ENTRY(23)
+SH_SNAP_MS_ENTRY(24) SH_SNAP_MS_ENTRY(25) SH_SNAP_MS_ENTRY(26) SH_SNAP_MS_ENTRY(27)
+SH_SNAP_MS_ENTRY(28) SH_SNAP_MS_ENTRY(29) SH_SNAP_MS_ENTRY(30) SH_SNAP_MS_ENTRY(31)
+SH_SNAP_MS_ENTRY(32) SH_SNAP_MS_ENTRY(33) SH_SNAP_MS_ENTRY(34) SH_SNAP_MS_ENTRY(35)
+SH_SNAP_MS_ENTRY(36) SH_SNAP_MS_ENTRY(37) SH_SNAP_MS_ENTRY(38) SH_SNAP_MS_ENTRY(39)
+SH_SNAP_MS_ENTRY(40) SH_SNAP_MS_ENTRY(41) SH_SNAP_MS_ENTRY(42) SH_SNAP_MS_ENTRY(43)
+SH_SNAP_MS_ENTRY(44) SH_SNAP_MS_ENTRY(45) SH_SNAP_MS_ENTRY(46) SH_SNAP_MS_ENTRY(47)
+SH_SNAP_MS_ENTRY(48) SH_SNAP_MS_ENTRY(49) SH_SNAP_MS_ENTRY(50) SH_SNAP_MS_ENTRY(51)
+SH_SNAP_MS_ENTRY(52) SH_SNAP_MS_ENTRY(53) SH_SNAP_MS_ENTRY(54) SH_SNAP_MS_ENTRY(55)
+SH_SNAP_MS_ENTRY(56) SH_SNAP_MS_ENTRY(57) SH_SNAP_MS_ENTRY(58) SH_SNAP_MS_ENTRY(59)
+SH_SNAP_MS_ENTRY(60) SH_SNAP_MS_ENTRY(61) SH_SNAP_MS_ENTRY(62) SH_SNAP_MS_ENTRY(63)
+#undef SH_SNAP_ENTRY
+#endif
+
+static void* sh_snap_thunks[SH_HOOK_MAX_TRAMPS] = {
+    (void*)sh_snap_entry_0, (void*)sh_snap_entry_1, (void*)sh_snap_entry_2, (void*)sh_snap_entry_3,
+    (void*)sh_snap_entry_4, (void*)sh_snap_entry_5, (void*)sh_snap_entry_6, (void*)sh_snap_entry_7,
+    (void*)sh_snap_entry_8, (void*)sh_snap_entry_9, (void*)sh_snap_entry_10, (void*)sh_snap_entry_11,
+    (void*)sh_snap_entry_12, (void*)sh_snap_entry_13, (void*)sh_snap_entry_14, (void*)sh_snap_entry_15,
+    (void*)sh_snap_entry_16, (void*)sh_snap_entry_17, (void*)sh_snap_entry_18, (void*)sh_snap_entry_19,
+    (void*)sh_snap_entry_20, (void*)sh_snap_entry_21, (void*)sh_snap_entry_22, (void*)sh_snap_entry_23,
+    (void*)sh_snap_entry_24, (void*)sh_snap_entry_25, (void*)sh_snap_entry_26, (void*)sh_snap_entry_27,
+    (void*)sh_snap_entry_28, (void*)sh_snap_entry_29, (void*)sh_snap_entry_30, (void*)sh_snap_entry_31,
+    (void*)sh_snap_entry_32, (void*)sh_snap_entry_33, (void*)sh_snap_entry_34, (void*)sh_snap_entry_35,
+    (void*)sh_snap_entry_36, (void*)sh_snap_entry_37, (void*)sh_snap_entry_38, (void*)sh_snap_entry_39,
+    (void*)sh_snap_entry_40, (void*)sh_snap_entry_41, (void*)sh_snap_entry_42, (void*)sh_snap_entry_43,
+    (void*)sh_snap_entry_44, (void*)sh_snap_entry_45, (void*)sh_snap_entry_46, (void*)sh_snap_entry_47,
+    (void*)sh_snap_entry_48, (void*)sh_snap_entry_49, (void*)sh_snap_entry_50, (void*)sh_snap_entry_51,
+    (void*)sh_snap_entry_52, (void*)sh_snap_entry_53, (void*)sh_snap_entry_54, (void*)sh_snap_entry_55,
+    (void*)sh_snap_entry_56, (void*)sh_snap_entry_57, (void*)sh_snap_entry_58, (void*)sh_snap_entry_59,
+    (void*)sh_snap_entry_60, (void*)sh_snap_entry_61, (void*)sh_snap_entry_62, (void*)sh_snap_entry_63,
+};
+
+#if defined(__x86_64__)
+static void* sh_snap_ms_thunks[SH_HOOK_MAX_TRAMPS] = {
+    sh_snap_ms_entry_0, sh_snap_ms_entry_1, sh_snap_ms_entry_2, sh_snap_ms_entry_3, sh_snap_ms_entry_4, sh_snap_ms_entry_5, sh_snap_ms_entry_6, sh_snap_ms_entry_7,
+    sh_snap_ms_entry_8, sh_snap_ms_entry_9, sh_snap_ms_entry_10, sh_snap_ms_entry_11, sh_snap_ms_entry_12, sh_snap_ms_entry_13, sh_snap_ms_entry_14, sh_snap_ms_entry_15,
+    sh_snap_ms_entry_16, sh_snap_ms_entry_17, sh_snap_ms_entry_18, sh_snap_ms_entry_19, sh_snap_ms_entry_20, sh_snap_ms_entry_21, sh_snap_ms_entry_22, sh_snap_ms_entry_23,
+    sh_snap_ms_entry_24, sh_snap_ms_entry_25, sh_snap_ms_entry_26, sh_snap_ms_entry_27, sh_snap_ms_entry_28, sh_snap_ms_entry_29, sh_snap_ms_entry_30, sh_snap_ms_entry_31,
+    sh_snap_ms_entry_32, sh_snap_ms_entry_33, sh_snap_ms_entry_34, sh_snap_ms_entry_35, sh_snap_ms_entry_36, sh_snap_ms_entry_37, sh_snap_ms_entry_38, sh_snap_ms_entry_39,
+    sh_snap_ms_entry_40, sh_snap_ms_entry_41, sh_snap_ms_entry_42, sh_snap_ms_entry_43, sh_snap_ms_entry_44, sh_snap_ms_entry_45, sh_snap_ms_entry_46, sh_snap_ms_entry_47,
+    sh_snap_ms_entry_48, sh_snap_ms_entry_49, sh_snap_ms_entry_50, sh_snap_ms_entry_51, sh_snap_ms_entry_52, sh_snap_ms_entry_53, sh_snap_ms_entry_54, sh_snap_ms_entry_55,
+    sh_snap_ms_entry_56, sh_snap_ms_entry_57, sh_snap_ms_entry_58, sh_snap_ms_entry_59, sh_snap_ms_entry_60, sh_snap_ms_entry_61, sh_snap_ms_entry_62, sh_snap_ms_entry_63,
+};
+#endif
+
+int64_t sh_hook_form_install_snap(void* target, void* replace, int64_t form, int64_t sigKey, int64_t retFp, int64_t msAbi) {
+    int64_t slot = -1;
+    for (int64_t i = 0; i < SH_HOOK_MAX_TRAMPS; i++) {
+        sh_hook_slot* s = &sh_hook_slots[i];
+        if (s->used && s->installed && s->snap && s->thunkTarget == target &&
+            s->sigKey == sigKey && s->layerCount > 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = sh_hook_slot_alloc(target);
+        if (slot < 0) return -1;
+        sh_hook_slot* s = &sh_hook_slots[slot];
+        s->thunkTarget = target;
+        s->sigKey = sigKey;
+        s->layerHead = -1;
+        s->layerTail = -1;
+        s->layerCount = 0;
+        s->inlineIndex = -1;
+        s->snap = 1;
+        s->retFp = (int)retFp;
+        s->msAbi = (int)msAbi;
+#if defined(__x86_64__)
+        void* entry = (void*)(uintptr_t)(msAbi ? sh_snap_ms_thunks[slot] : sh_snap_thunks[slot]);
+#else
+        void* entry = (void*)(uintptr_t)sh_snap_thunks[slot];
+#endif
+        int64_t inl = sh_inline_install(target, entry);
+        if (inl < 0) {
+            sh_hook_slot_release(slot);
+            return -2;
+        }
+        s->inlineIndex = inl;
+        s->orig = (sh_hook_target_fn)(uintptr_t)sh_inline_tramp(inl);
+        s->installed = 1;
+    }
+    int64_t reg = sh_form_reg_alloc();
+    if (reg < 0) return -1;
+    sh_form_reg_replace[reg] = replace;
+    sh_form_reg_form[reg] = form;
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (s->layerTail >= 0) sh_form_reg_next[s->layerTail] = reg; else s->layerHead = reg;
+    s->layerTail = reg;
+    s->layerCount++;
+    return slot;
+}
+
+int64_t sh_hook_slot_set_fp_mask(int64_t slot, int64_t mask) {
+    if (slot < 0 || slot >= SH_HOOK_MAX_TRAMPS) return -1;
+    if (!sh_hook_slots[slot].used) return -1;
+    sh_hook_slots[slot].fpMask = mask;
+    return 0;
+}
+
+int64_t sh_hook_slot_alloc(void* fn) {
+    union { void* p; sh_hook_target_fn f; } u;
+    u.p = fn;
+    for (int64_t i = 0; i < SH_HOOK_MAX_TRAMPS; i++) {
+        sh_hook_slot* s = &sh_hook_slots[i];
+        if (!s->used) {
+            memset(s, 0, sizeof(*s));
+            s->used = 1;
+            s->orig = u.f;
+            s->tramp = sh_hook_tramp_for(i);
+            return i;
+        }
+    }
+    return -1;
+}
+
+
+int64_t sh_hook_form_install_key(void* target, void* replace, int64_t form, int64_t sigKey) {
+    int64_t slot = -1;
+    for (int64_t i = 0; i < SH_HOOK_MAX_TRAMPS; i++) {
+        sh_hook_slot* s = &sh_hook_slots[i];
+        if (s->used && s->installed && !s->snap && s->thunkTarget == target &&
+            s->sigKey == sigKey && s->layerCount > 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = sh_hook_slot_alloc(target);
+        if (slot < 0) return -1;
+        sh_hook_slot* s = &sh_hook_slots[slot];
+        s->thunkTarget = target;
+        s->sigKey = sigKey;
+        s->layerHead = -1;
+        s->layerTail = -1;
+        s->layerCount = 0;
+        s->inlineIndex = -1;
+        s->snap = 0;
+        s->retFp = 0;
+        int64_t inl = sh_inline_install(target, (void*)(uintptr_t)sh_form_thunks[slot]);
+        if (inl < 0) {
+            sh_hook_slot_release(slot);
+            return -2;
+        }
+        s->inlineIndex = inl;
+        s->orig = (sh_hook_target_fn)(uintptr_t)sh_inline_tramp(inl);
+        s->installed = 1;
+    }
+    int64_t reg = sh_form_reg_alloc();
+    if (reg < 0) return -1;
+    sh_form_reg_replace[reg] = replace;
+    sh_form_reg_form[reg] = form;
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (s->layerTail >= 0) sh_form_reg_next[s->layerTail] = reg; else s->layerHead = reg;
+    s->layerTail = reg;
+    s->layerCount++;
+    return slot;
+}
+
+int64_t sh_hook_form_install(void* target, void* replace, int64_t form) {
+    return sh_hook_form_install_key(target, replace, form, 0);
+}
+
+int64_t sh_hook_form_uninstall(int64_t slot) {
+    if (slot < 0 || slot >= SH_HOOK_MAX_TRAMPS) return -1;
+    sh_hook_slot* s = &sh_hook_slots[slot];
+    if (!s->used || s->layerCount <= 0) return -1;
+    int64_t prev = -1;
+    int64_t cur = s->layerHead;
+    while (cur >= 0 && sh_form_reg_next[cur] >= 0) {
+        prev = cur;
+        cur = sh_form_reg_next[cur];
+    }
+    if (cur < 0) return -1;
+    sh_form_reg_used[cur] = 0;
+    sh_form_reg_next[cur] = -1;
+    if (prev >= 0) sh_form_reg_next[prev] = -1; else s->layerHead = -1;
+    s->layerTail = prev;
+    s->layerCount--;
+    if (s->layerCount == 0) {
+        if (s->inlineIndex >= 0) sh_inline_uninstall(s->inlineIndex);
+        s->inlineIndex = -1;
+        s->installed = 0;
+        s->thunkTarget = NULL;
+        s->sigKey = 0;
+        s->snap = 0;
+        s->retFp = 0;
+        sh_hook_slot_release(slot);
+    }
+    return 0;
+}
+
+int64_t sh_hook_form_thunk(int64_t slot) {
+    if (slot < 0 || slot >= SH_HOOK_MAX_TRAMPS) return 0;
+    if (!sh_hook_slots[slot].used) return 0;
+    if (sh_hook_slots[slot].snap) return (int64_t)(uintptr_t)sh_snap_thunks[slot];
+    return (int64_t)(uintptr_t)sh_form_thunks[slot];
+}
+
+int64_t sh_hook_slot_install(int64_t index, void* ctx) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return -1;
+    sh_hook_slot* s = &sh_hook_slots[index];
+    if (!s->used) return -1;
+    s->ctx = ctx;
+    s->installed = 1;
+    return 0;
+}
+
+int64_t sh_hook_slot_uninstall(int64_t index) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return -1;
+    sh_hook_slot* s = &sh_hook_slots[index];
+    if (!s->used) return -1;
+    s->installed = 0;
+    s->ctx = NULL;
+    return 0;
+}
+
+int64_t sh_hook_slot_release(int64_t index) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return -1;
+    sh_hook_slots[index].used = 0;
+    sh_hook_slots[index].installed = 0;
+    sh_hook_slots[index].ctx = NULL;
+    return 0;
+}
+
+int64_t sh_hook_slot_call(int64_t index, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return 0;
+    sh_hook_slot* s = &sh_hook_slots[index];
+    if (!s->used) return 0;
+    if (s->installed && s->tramp) return s->tramp(a0, a1, a2, a3);
+    if (s->orig) return s->orig(a0, a1, a2, a3);
+    return 0;
+}
+
+int64_t sh_hook_slot_orig_call(int64_t index, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return 0;
+    sh_hook_slot* s = &sh_hook_slots[index];
+    if (!s->used || !s->orig) return 0;
+    return s->orig(a0, a1, a2, a3);
+}
+
+int64_t sh_hook_call4(void* fn, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    if (!fn) return 0;
+    return ((int64_t (*)(int64_t, int64_t, int64_t, int64_t))fn)(a0, a1, a2, a3);
+}
+
+int64_t sh_hook_call5(void* fn, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t x) {
+    if (!fn) return 0;
+    return ((int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t))fn)(a0, a1, a2, a3, x);
+}
+
+int64_t sh_hook_obj_write(void* out, int64_t value) {
+    if (!out) return -1;
+    *(int64_t*)out = value;
+    return 0;
+}
+
+int64_t sh_hook_slot_ctx(int64_t index) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return 0;
+    return (int64_t)(uintptr_t)sh_hook_slots[index].ctx;
+}
+
+int64_t sh_hook_slot_orig_fn(int64_t index) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return 0;
+    return (int64_t)(uintptr_t)sh_hook_slots[index].orig;
+}
+
+int64_t sh_hook_slot_set_orig(int64_t index, void* orig) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return -1;
+    sh_hook_slot* s = &sh_hook_slots[index];
+    if (!s->used) return -1;
+    s->orig = (sh_hook_target_fn)orig;
+    return 0;
+}
+
+int64_t sh_hook_slot_tramp(int64_t index) {
+    if (index < 0 || index >= SH_HOOK_MAX_TRAMPS) return 0;
+    return (int64_t)(uintptr_t)sh_hook_slots[index].tramp;
+}
+
+int64_t sh_hook_ptr_read(int64_t addr) {
+    if (!addr) return 0;
+    return (int64_t)(*(uintptr_t*)(uintptr_t)addr);
+}
+
+int64_t sh_hook_ptr_write(int64_t addr, int64_t value) {
+    if (!addr) return -1;
+#if defined(_WIN32)
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    uintptr_t page = (uintptr_t)addr & ~((uintptr_t)si.dwPageSize - 1);
+    DWORD old = 0;
+    if (!VirtualProtect((void*)page, si.dwPageSize, PAGE_READWRITE, &old)) return -1;
+    *(uintptr_t*)(uintptr_t)addr = (uintptr_t)value;
+    VirtualProtect((void*)page, si.dwPageSize, old, &old);
+#else
+    long p = sysconf(_SC_PAGESIZE);
+    size_t ps = p > 0 ? (size_t)p : 4096;
+    uintptr_t page = (uintptr_t)addr & ~((uintptr_t)ps - 1);
+    if (mprotect((void*)page, ps, PROT_READ | PROT_WRITE) != 0) return -1;
+    *(uintptr_t*)(uintptr_t)addr = (uintptr_t)value;
+#endif
+    return 0;
+}
+
+int64_t sh_hook_host_abi(void) {
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+    return 1; /* Microsoft x64 */
+#elif defined(__x86_64__)
+    return 0; /* SysV */
+#elif defined(__aarch64__)
+    return 2; /* AAPCS64 */
+#elif defined(__arm__)
+    return 4; /* AAPCS-VFP */
+#elif defined(__i386__)
+    return 6; /* cdecl */
+#else
+    return 8; /* unknown */
+#endif
+}
+
+void sh_hook_sleep_ms_fn(int64_t ms) { sh_hook_sleep_ms_impl(ms); }
+
+// Runtime VFP probe: bit 0 VFP, bit 1 VFPv3, bit 2 NEON; 0 = none, -1 = not
+// ARM32.  HWCAP is authoritative, /proc/cpuinfo is only a fallback.
+int64_t sh_hook_vfp(void) {
+#if defined(__arm__)
+    int64_t r = 0;
+#if defined(__linux__)
+#include <sys/auxv.h>
+    unsigned long hw = getauxval(AT_HWCAP);
+    if (hw & (1UL << 6)) r |= 1;   /* HWCAP_VFP */
+    if (hw & (1UL << 13)) r |= 2;  /* HWCAP_VFPv3 */
+    if (hw & (1UL << 12)) r |= 4;  /* HWCAP_NEON */
+    if (r) return r;
+#include <stdio.h>
+    FILE* f = fopen("/proc/cpuinfo", "r");
+    if (f) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            if (strncmp(line, "Features", 8) == 0) {
+                if (strstr(line, "vfpv3")) r |= 2;
+                if (strstr(line, "neon")) r |= 4;
+                if (strstr(line, "vfp")) r |= 1;
+                break;
+            }
+        }
+        fclose(f);
+    }
+#endif
+    return r;
+#else
+    return -1;
+#endif
+}
+
+int64_t sh_hook_page_size(void) {
+#if defined(_WIN32)
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (int64_t)si.dwPageSize;
+#else
+    long v = sysconf(_SC_PAGESIZE);
+    return v > 0 ? (int64_t)v : 4096;
+#endif
+}
+}
+
+bind C fun sh_hook_slot_alloc(fn: cfnptr): i64
+bind C fun sh_hook_slot_install(index: i64, ctx: ptr): i64
+bind C fun sh_hook_slot_uninstall(index: i64): i64
+bind C fun sh_hook_slot_release(index: i64): i64
+bind C fun sh_hook_slot_call(index: i64, a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_hook_slot_orig_call(index: i64, a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_hook_slot_tramp(index: i64): i64
+bind C fun sh_hook_slot_set_orig(index: i64, orig: cfnptr): i64
+bind C fun sh_hook_obj_write(out: ptr, value: i64): i64
+bind C fun sh_hook_form_install(target: cfnptr, replace: cfnptr, form: i64): i64
+bind C fun sh_hook_form_install_key(target: cfnptr, replace: cfnptr, form: i64, sigKey: i64): i64
+bind C fun sh_hook_form_install_snap(target: cfnptr, replace: cfnptr, form: i64, sigKey: i64, retFp: i64, msAbi: i64): i64
+bind C fun sh_hook_slot_set_fp_mask(slot: i64, mask: i64): i64
+bind C fun sh_hook_form_uninstall(slot: i64): i64
+bind C fun sh_hook_form_thunk(slot: i64): i64
+bind C fun sh_hook_call4(fn: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_hook_call5(fn: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64, x: i64): i64
+bind C fun sh_hook_slot_ctx(index: i64): i64
+bind C fun sh_hook_slot_orig_fn(index: i64): i64
+bind C fun sh_hook_ptr_read(addr: i64): i64
+bind C fun sh_hook_ptr_write(addr: i64, value: i64): i64
+bind C fun sh_hook_sleep_ms_fn(ms: i64): void
+bind C fun sh_hook_page_size(): i64
+bind C fun sh_hook_host_abi(): i64
+bind C fun sh_hook_vfp(): i64
+
+pub fun slotAlloc(fn: cfnptr): i64 => sh_hook_slot_alloc(fn)
+pub fun slotInstall(index: i64, ctx: ptr): i64 => sh_hook_slot_install(index, ctx)
+pub fun slotUninstall(index: i64): i64 => sh_hook_slot_uninstall(index)
+pub fun slotRelease(index: i64): i64 => sh_hook_slot_release(index)
+pub fun slotCall(index: i64, a0: i64, a1: i64, a2: i64, a3: i64): i64 => sh_hook_slot_call(index, a0, a1, a2, a3)
+pub fun slotOrigCall(index: i64, a0: i64, a1: i64, a2: i64, a3: i64): i64 => sh_hook_slot_orig_call(index, a0, a1, a2, a3)
+pub fun slotTramp(index: i64): i64 => sh_hook_slot_tramp(index)
+pub fun slotSetOrig(index: i64, orig: cfnptr): i64 => sh_hook_slot_set_orig(index, orig)
+pub fun objWrite(out: ptr, value: i64): i64 => sh_hook_obj_write(out, value)
+pub fun formInstall(target: cfnptr, replace: cfnptr, form: i64): i64 => sh_hook_form_install(target, replace, form)
+pub fun formInstallKey(target: cfnptr, replace: cfnptr, form: i64, sigKey: i64): i64 => sh_hook_form_install_key(target, replace, form, sigKey)
+pub fun formInstallSnap(target: cfnptr, replace: cfnptr, form: i64, sigKey: i64, retFp: i64, msAbi: i64): i64 => sh_hook_form_install_snap(target, replace, form, sigKey, retFp, msAbi)
+pub fun slotSetFpMask(slot: i64, mask: i64): i64 => sh_hook_slot_set_fp_mask(slot, mask)
+pub fun formUninstall(slot: i64): i64 => sh_hook_form_uninstall(slot)
+pub fun formThunk(slot: i64): i64 => sh_hook_form_thunk(slot)
+pub fun callFn4(fn: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 => sh_hook_call4(fn, a0, a1, a2, a3)
+pub fun callFn5(fn: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64, x: i64): i64 => sh_hook_call5(fn, a0, a1, a2, a3, x)
+pub fun slotCtxAddr(index: i64): i64 => sh_hook_slot_ctx(index)
+pub fun slotOrigFn(index: i64): i64 => sh_hook_slot_orig_fn(index)
+pub fun ptrRead(addr: i64): i64 => sh_hook_ptr_read(addr)
+pub fun ptrWrite(addr: i64, value: i64): i64 => sh_hook_ptr_write(addr, value)
+pub fun sleepMs(ms: i64): void { sh_hook_sleep_ms_fn(ms) }
+pub fun pageSize(): i64 => sh_hook_page_size()
+pub fun hostAbi(): i64 => sh_hook_host_abi()
+pub fun vfpStatus(): i64 => sh_hook_vfp()

@@ -1,0 +1,22 @@
+module sinterhook_recursion
+
+import std
+import sinterhook
+import sinterhook.core
+
+fun target(a: i64, b: i64, c: i64, d: i64): i64 => a + b + c + d
+
+fun cb(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ret hookContinue()
+}
+
+fun recurse(ctx: HookCtx, targetp: ptr, orig: cfnptr, a0: i64, a1: i64, a2: i64, a3: i64): i64 {
+    ret ctx.engine.call(a0, a1, a2, a3)
+}
+
+fun main(): void {
+    val eng = HookEngine("target", target as i64 as cfnptr, HookMechanism.Virtual)
+    eng.setMaxDepth(1)
+    eng.before(1, recurse)
+    eng.call(1, 2, 3, 4)
+}

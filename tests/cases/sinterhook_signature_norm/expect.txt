@@ -1,0 +1,9 @@
+norm-i32-u32=1
+norm-i64-u64=1
+ptr-vs-i64=0
+f32-vs-f64=0
+struct-align-differs=1
+struct-size-differs=1
+variadic=1
+fixed=2
+ret-struct=4

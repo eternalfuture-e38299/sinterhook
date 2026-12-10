@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// PE/COFF self-resolution: Export Directory by name/ordinal, forwarder
+// chains, and Import Address Table slots.
+//
+// Source-ready only: not verified on a Windows device in this round.
+
+module sinterhook.resolve.pe
+
+import std
+import std.string
+
+embed C {
+#include <stdint.h>
+
+#if defined(_WIN32)
+
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char* sh_pe_status(void) { return "E_HOOK_RESOLVE"; }
+
+static int sh_pe_lib_match(const char* path, const char* want) {
+    if (!want || !*want) return 1;
+    if (!path) path = "";
+    const char* base = strrchr(path, '\\');
+    const char* slash = strrchr(path, '/');
+    if (!base || (slash && slash > base)) base = slash;
+    base = base ? base + 1 : path;
+    if (strcmp(path, want) == 0 || strcmp(base, want) == 0) return 1;
+    size_t n = strlen(want);
+    if (strncmp(base, want, n) == 0) {
+        char c = base[n];
+        if (c == '\0' || c == '.') return 1;
+    }
+    return 0;
+}
+
+static const IMAGE_NT_HEADERS* sh_pe_nt(const uint8_t* base) {
+    const IMAGE_DOS_HEADER* dos = (const IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return NULL;
+    const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+    return nt;
+}
+
+static uintptr_t sh_pe_export(const uint8_t* base, const char* sym) {
+    const IMAGE_NT_HEADERS* nt = sh_pe_nt(base);
+    if (!nt) return 0;
+    const IMAGE_DATA_DIRECTORY* dir =
+        &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dir->VirtualAddress || !dir->Size) return 0;
+    const IMAGE_EXPORT_DIRECTORY* exp =
+        (const IMAGE_EXPORT_DIRECTORY*)(base + dir->VirtualAddress);
+    const DWORD* names = (const DWORD*)(base + exp->AddressOfNames);
+    const WORD* ords = (const WORD*)(base + exp->AddressOfNameOrdinals);
+    const DWORD* funcs = (const DWORD*)(base + exp->AddressOfFunctions);
+    DWORD i;
+    int by_ordinal = (sym[0] == '#');
+    DWORD ordinal = 0;
+    if (by_ordinal) ordinal = (DWORD)strtoul(sym + 1, NULL, 10);
+    for (i = 0; i < exp->NumberOfNames; i++) {
+        const char* name = (const char*)(base + names[i]);
+        int match = 0;
+        if (by_ordinal) {
+            match = (exp->Base + ords[i] == ordinal);
+        } else {
+            match = (strcmp(name, sym) == 0);
+        }
+        if (!match) continue;
+        DWORD rva = funcs[ords[i]];
+        if (rva >= dir->VirtualAddress && rva < dir->VirtualAddress + dir->Size) {
+            /* Forwarder: "TARGETDLL.Function". */
+            const char* fwd = (const char*)(base + rva);
+            const char* dot = strrchr(fwd, '.');
+            if (!dot) return 0;
+            size_t dlen = (size_t)(dot - fwd);
+            if (dlen >= 200) return 0;
+            char dll[256];
+            memcpy(dll, fwd, dlen);
+            dll[dlen] = '\0';
+            HMODULE target = GetModuleHandleA(dll);
+            if (!target) {
+                char with_ext[260];
+                snprintf(with_ext, sizeof(with_ext), "%s.dll", dll);
+                target = GetModuleHandleA(with_ext);
+            }
+            if (!target) return 0;
+            return (uintptr_t)GetProcAddress(target, dot + 1);
+        }
+        return (uintptr_t)(base + rva);
+    }
+    return 0;
+}
+
+static uintptr_t sh_pe_iat(const uint8_t* base, const char* sym) {
+    const IMAGE_NT_HEADERS* nt = sh_pe_nt(base);
+    if (!nt) return 0;
+    const IMAGE_DATA_DIRECTORY* dir =
+        &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir->VirtualAddress) return 0;
+    const IMAGE_IMPORT_DESCRIPTOR* imp =
+        (const IMAGE_IMPORT_DESCRIPTOR*)(base + dir->VirtualAddress);
+    for (; imp->Name; imp++) {
+        const IMAGE_THUNK_DATA* lookup = (const IMAGE_THUNK_DATA*)
+            (base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+        const IMAGE_THUNK_DATA* iat = (const IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+        size_t i;
+        for (i = 0; lookup[i].u1.AddressOfData; i++) {
+            if (IMAGE_SNAP_BY_ORDINAL(lookup[i].u1.Ordinal)) continue;
+            const IMAGE_IMPORT_BY_NAME* ibn = (const IMAGE_IMPORT_BY_NAME*)
+                (base + lookup[i].u1.AddressOfData);
+            if (strcmp((const char*)ibn->Name, sym) != 0) continue;
+            return (uintptr_t)iat[i].u1.Function;
+        }
+    }
+    return 0;
+}
+
+int64_t sh_pe_lookup(const char* lib, const char* sym, const char* ver) {
+    (void)ver;
+    HMODULE h = NULL;
+    if (lib && *lib) h = GetModuleHandleA(lib);
+    if (!h) h = GetModuleHandleA(NULL);
+    if (!h) return 0;
+    const uint8_t* base = (const uint8_t*)h;
+    uintptr_t p = sh_pe_export(base, sym);
+    if (p) return (int64_t)p;
+    return (int64_t)sh_pe_iat(base, sym);
+}
+
+uint8_t sh_pe_contains(int64_t addr) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi)) == 0) return 0;
+    const uint8_t* base = (const uint8_t*)mbi.AllocationBase;
+    if (!base) return 0;
+    return sh_pe_nt(base) != NULL;
+}
+
+int64_t sh_pe_module_base(const char* lib) {
+    HMODULE h = (lib && *lib) ? GetModuleHandleA(lib) : GetModuleHandleA(NULL);
+    return (int64_t)(uintptr_t)h;
+}
+
+uint8_t sh_pe_addr_in_module(const char* lib, int64_t addr) {
+    HMODULE h = (lib && *lib) ? GetModuleHandleA(lib) : GetModuleHandleA(NULL);
+    if (!h) return 0;
+    const uint8_t* base = (const uint8_t*)h;
+    const IMAGE_NT_HEADERS* nt = sh_pe_nt(base);
+    if (!nt) return 0;
+    uintptr_t a = (uintptr_t)addr;
+    uintptr_t s = (uintptr_t)base;
+    return (uint8_t)(a >= s && a < s + nt->OptionalHeader.SizeOfImage);
+}
+
+int64_t sh_pe_iat_slot(const char* lib, const char* sym) {
+    HMODULE h = (lib && *lib) ? GetModuleHandleA(lib) : GetModuleHandleA(NULL);
+    if (!h) return 0;
+    const uint8_t* base = (const uint8_t*)h;
+    const IMAGE_NT_HEADERS* nt = sh_pe_nt(base);
+    if (!nt) return 0;
+    const IMAGE_DATA_DIRECTORY* dir =
+        &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir->VirtualAddress) return 0;
+    const IMAGE_IMPORT_DESCRIPTOR* imp =
+        (const IMAGE_IMPORT_DESCRIPTOR*)(base + dir->VirtualAddress);
+    for (; imp->Name; imp++) {
+        const IMAGE_THUNK_DATA* lookup = (const IMAGE_THUNK_DATA*)
+            (base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+        const IMAGE_THUNK_DATA* iat = (const IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+        size_t i;
+        for (i = 0; lookup[i].u1.AddressOfData; i++) {
+            if (IMAGE_SNAP_BY_ORDINAL(lookup[i].u1.Ordinal)) continue;
+            const IMAGE_IMPORT_BY_NAME* ibn = (const IMAGE_IMPORT_BY_NAME*)
+                (base + lookup[i].u1.AddressOfData);
+            if (strcmp((const char*)ibn->Name, sym) != 0) continue;
+            return (int64_t)(uintptr_t)&iat[i];
+        }
+    }
+    return 0;
+}
+
+#else
+
+const char* sh_pe_status(void) { return "E_HOOK_UNSUPPORTED_FMT"; }
+int64_t sh_pe_lookup(const char* lib, const char* sym, const char* ver) {
+    (void)lib; (void)sym; (void)ver; return 0;
+}
+uint8_t sh_pe_contains(int64_t addr) { (void)addr; return 0; }
+uint8_t sh_pe_addr_in_module(const char* lib, int64_t addr) { (void)lib; (void)addr; return 0; }
+int64_t sh_pe_module_base(const char* lib) { (void)lib; return 0; }
+int64_t sh_pe_iat_slot(const char* lib, const char* sym) { (void)lib; (void)sym; return 0; }
+
+#endif
+}
+
+bind C fun sh_pe_lookup(lib: cstr, sym: cstr, ver: cstr): i64
+bind C fun sh_pe_contains(addr: i64): bool
+bind C fun sh_pe_addr_in_module(lib: cstr, addr: i64): bool
+bind C fun sh_pe_module_base(lib: cstr): i64
+bind C fun sh_pe_iat_slot(lib: cstr, sym: cstr): i64
+bind C fun sh_pe_status(): cstr
+
+pub fun peLookup(lib: str, sym: str, ver: str): i64 =>
+    sh_pe_lookup(lib.toCStr(), sym.toCStr(), ver.toCStr()) as i64
+
+pub fun peContains(addr: i64): bool => sh_pe_contains(addr)
+
+pub fun peAddrInModule(lib: str, addr: i64): bool => sh_pe_addr_in_module(lib.toCStr(), addr)
+
+pub fun peModuleBase(lib: str): i64 => sh_pe_module_base(lib.toCStr()) as i64
+
+/// Address of the IAT entry for `sym` imported by `lib`, or 0.
+pub fun peIatSlot(lib: str, sym: str): i64 => sh_pe_iat_slot(lib.toCStr(), sym.toCStr()) as i64
+
+pub fun peStatus(): str => fromCStr(sh_pe_status())

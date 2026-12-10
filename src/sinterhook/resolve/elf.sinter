@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// ELF self-resolution: /proc/self/maps for the load bias, then
+// PT_DYNAMIC (.dynsym / .dynstr / GNU or SysV hash / verdef+verneed),
+// section-header .symtab when it is mapped, and DT_JMPREL GOT slots.
+//
+// This path never asks the linker to look a symbol up.
+
+module sinterhook.resolve.elf
+
+import std
+import std.string
+
+embed C {
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <elf.h>
+
+#if defined(__linux__) || defined(__ANDROID__) || defined(__FreeBSD__)
+
+#include <link.h>
+
+#if __SIZEOF_POINTER__ == 8
+#define SH_ELF_R_SYM ELF64_R_SYM
+#else
+#define SH_ELF_R_SYM ELF32_R_SYM
+#endif
+
+typedef struct sh_elf_image {
+    uintptr_t bias;
+    const ElfW(Ehdr)* eh;
+    const ElfW(Phdr)* ph;
+    size_t phnum;
+} sh_elf_image;
+
+typedef struct sh_elf_dyn {
+    const ElfW(Sym)* symtab;
+    const char* strtab;
+    size_t symcount;
+    const ElfW(Half)* versym;
+    const ElfW(Verdef)* verdef;
+    const ElfW(Verneed)* verneed;
+    ElfW(Addr) jmprel;
+    size_t pltrelsz;
+    int pltrel;
+} sh_elf_dyn;
+
+const char* sh_elf_status(void) { return "E_HOOK_RESOLVE"; }
+
+static int sh_elf_lib_match(const char* path, const char* want) {
+    if (!want || !*want) return 1;
+    if (!path) path = "";
+    const char* base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (strcmp(path, want) == 0 || strcmp(base, want) == 0) return 1;
+    size_t n = strlen(want);
+    if (strncmp(base, want, n) == 0) {
+        char c = base[n];
+        if (c == '\0' || c == '.') return 1;
+    }
+    return 0;
+}
+
+/* First mapping address of `lib`, preferring the offset-0 mapping. */
+static uintptr_t sh_elf_map_start(const char* lib) {
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    char line[4096];
+    uintptr_t first = 0;
+    uintptr_t zero = 0;
+    while (fgets(line, (int)sizeof(line), f)) {
+        unsigned long start = 0, end = 0, off = 0;
+        char perms[8];
+        char path[4096];
+        path[0] = '\0';
+        int n = sscanf(line, "%lx-%lx %7s %lx %*s %*s %4095[^\n]",
+                      &start, &end, perms, &off, path);
+        if (n < 4) continue;
+        char* p = path;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || p[0] == '[') continue;
+        if (!sh_elf_lib_match(p, lib)) continue;
+        if (!first) first = (uintptr_t)start;
+        if (off == 0 && !zero) zero = (uintptr_t)start;
+    }
+    fclose(f);
+    return zero ? zero : first;
+}
+
+static int sh_elf_range_mapped(const sh_elf_image* img, uintptr_t addr, size_t len) {
+    size_t i;
+    for (i = 0; i < img->phnum; i++) {
+        if (img->ph[i].p_type != PT_LOAD) continue;
+        uintptr_t s = img->bias + (uintptr_t)img->ph[i].p_vaddr;
+        uintptr_t e = s + (uintptr_t)img->ph[i].p_memsz;
+        if (addr >= s && len <= (size_t)(e - addr)) return 1;
+    }
+    return 0;
+}
+
+static int sh_elf_image_load(const char* lib, sh_elf_image* img) {
+    uintptr_t start = sh_elf_map_start(lib);
+    if (!start) return 0;
+    const ElfW(Ehdr)* eh = (const ElfW(Ehdr)*)start;
+    if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0) return 0;
+    if (eh->e_phoff == 0 || eh->e_phnum == 0) return 0;
+    const ElfW(Phdr)* ph = (const ElfW(Phdr)*)(start + eh->e_phoff);
+    uintptr_t bias = start;
+    size_t i;
+    for (i = 0; i < eh->e_phnum; i++) {
+        if (ph[i].p_type == PT_LOAD && ph[i].p_offset == 0) {
+            bias = start - (uintptr_t)ph[i].p_vaddr;
+            break;
+        }
+    }
+    img->bias = bias;
+    img->eh = eh;
+    img->ph = ph;
+    img->phnum = eh->e_phnum;
+    return 1;
+}
+
+/* Some loaders leave DT_* pointers relative to the load bias, others have
+ * already relocated them in place.  Accept either representation. */
+static uintptr_t sh_elf_dyn_ptr(const sh_elf_image* img, ElfW(Addr) p) {
+    uintptr_t v = (uintptr_t)p;
+    if (sh_elf_range_mapped(img, v, 1)) return v;
+    return img->bias + v;
+}
+
+static size_t sh_elf_symcount(const sh_elf_image* img, const ElfW(Dyn)* dyn) {
+    const ElfW(Word)* hash = NULL;
+    const uint32_t* gnu = NULL;
+    for (; dyn->d_tag != DT_NULL; dyn++) {
+        if (dyn->d_tag == DT_HASH) hash = (const ElfW(Word)*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_GNU_HASH) gnu = (const uint32_t*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr);
+    }
+    if (hash) return (size_t)hash[1];
+    if (gnu) {
+        uint32_t nbuckets = gnu[0];
+        uint32_t symoffset = gnu[1];
+        uint32_t bloom_size = gnu[2];
+        const uint32_t* buckets = gnu + 4 + bloom_size * (sizeof(ElfW(Addr)) / 4);
+        uint32_t max = 0;
+        uint32_t i;
+        for (i = 0; i < nbuckets; i++) if (buckets[i] > max) max = buckets[i];
+        if (max < symoffset) return (size_t)symoffset;
+        const uint32_t* chain = buckets + nbuckets;
+        uint32_t idx = max;
+        while (!(chain[idx - symoffset] & 1u)) idx++;
+        return (size_t)idx + 1;
+    }
+    return 0;
+}
+
+static int sh_elf_dyn_init(const sh_elf_image* img, sh_elf_dyn* d) {
+    const ElfW(Dyn)* dyn = NULL;
+    size_t i;
+    for (i = 0; i < img->phnum; i++) {
+        if (img->ph[i].p_type == PT_DYNAMIC) {
+            dyn = (const ElfW(Dyn)*)(img->bias + (uintptr_t)img->ph[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return 0;
+    const ElfW(Dyn)* dyn0 = dyn;
+    memset(d, 0, sizeof(*d));
+    d->pltrel = DT_RELA;
+    for (; dyn->d_tag != DT_NULL; dyn++) {
+        switch (dyn->d_tag) {
+            case DT_SYMTAB: d->symtab = (const ElfW(Sym)*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr); break;
+            case DT_STRTAB: d->strtab = (const char*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr); break;
+            case DT_VERSYM: d->versym = (const ElfW(Half)*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr); break;
+            case DT_VERDEF: d->verdef = (const ElfW(Verdef)*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr); break;
+            case DT_VERNEED: d->verneed = (const ElfW(Verneed)*)sh_elf_dyn_ptr(img, dyn->d_un.d_ptr); break;
+            case DT_JMPREL: d->jmprel = (ElfW(Addr))sh_elf_dyn_ptr(img, dyn->d_un.d_ptr); break;
+            case DT_PLTRELSZ: d->pltrelsz = (size_t)dyn->d_un.d_val; break;
+            case DT_PLTREL: d->pltrel = (int)dyn->d_un.d_val; break;
+            default: break;
+        }
+    }
+    if (!d->symtab || !d->strtab) return 0;
+    d->symcount = sh_elf_symcount(img, dyn0);
+    return d->symcount != 0;
+}
+
+static int sh_elf_ver_matches(const sh_elf_dyn* d, size_t idx, const char* want) {
+    if (!want || !*want) return 1;
+    if (!d->versym) return 0;
+    unsigned v = (unsigned)(d->versym[idx] & 0x7fffu);
+    if (v <= 1) return 0;
+    const ElfW(Verdef)* vd = d->verdef;
+    while (vd) {
+        if ((unsigned)vd->vd_ndx == v) {
+            const ElfW(Verdaux)* aux =
+                (const ElfW(Verdaux)*)((const char*)vd + vd->vd_aux);
+            return strcmp(d->strtab + aux->vda_name, want) == 0;
+        }
+        if (!vd->vd_next) break;
+        vd = (const ElfW(Verdef)*)((const char*)vd + vd->vd_next);
+    }
+    const ElfW(Verneed)* vn = d->verneed;
+    while (vn) {
+        const ElfW(Vernaux)* vna =
+            (const ElfW(Vernaux)*)((const char*)vn + vn->vn_aux);
+        unsigned k;
+        for (k = 0; k < vn->vn_cnt; k++) {
+            if ((unsigned)vna->vna_other == v) {
+                return strcmp(d->strtab + vna->vna_name, want) == 0;
+            }
+            if (!vna->vna_next) break;
+            vna = (const ElfW(Vernaux)*)((const char*)vna + vna->vna_next);
+        }
+        if (!vn->vn_next) break;
+        vn = (const ElfW(Verneed)*)((const char*)vn + vn->vn_next);
+    }
+    return 0;
+}
+
+static int sh_elf_symbol_ok(const ElfW(Sym)* s) {
+    if (s->st_name == 0 || s->st_shndx == SHN_UNDEF) return 0;
+    unsigned vis = (unsigned)(s->st_other & 0x3u);
+    if (vis == STV_HIDDEN || vis == STV_INTERNAL) return 0;
+    return 1;
+}
+
+static uintptr_t sh_elf_dyn_lookup(const sh_elf_image* img, const sh_elf_dyn* d,
+                                  const char* sym, const char* ver) {
+    size_t i;
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 1; i < d->symcount; i++) {
+            const ElfW(Sym)* s = &d->symtab[i];
+            if (!sh_elf_symbol_ok(s)) continue;
+            if (strcmp(d->strtab + s->st_name, sym) != 0) continue;
+            if (!sh_elf_ver_matches(d, i, ver)) continue;
+            if (pass == 0 && d->versym && (d->versym[i] & 0x8000u)) continue;
+            return img->bias + (uintptr_t)s->st_value;
+        }
+    }
+    return 0;
+}
+
+static uintptr_t sh_elf_symtab_lookup(const sh_elf_image* img, const char* sym) {
+    if (!img->eh->e_shoff || !img->eh->e_shnum) return 0;
+    uintptr_t shaddr = img->bias + (uintptr_t)img->eh->e_shoff;
+    size_t shbytes = (size_t)img->eh->e_shnum * img->eh->e_shentsize;
+    if (!sh_elf_range_mapped(img, shaddr, shbytes)) return 0;
+    const ElfW(Shdr)* sh = (const ElfW(Shdr)*)shaddr;
+    size_t i;
+    for (i = 0; i < img->eh->e_shnum; i++) {
+        if (sh[i].sh_type != SHT_SYMTAB || sh[i].sh_entsize == 0) continue;
+        if (sh[i].sh_link >= img->eh->e_shnum) continue;
+        uintptr_t sym_addr = img->bias + (uintptr_t)sh[i].sh_offset;
+        uintptr_t str_addr = img->bias + (uintptr_t)sh[sh[i].sh_link].sh_offset;
+        if (!sh_elf_range_mapped(img, sym_addr, (size_t)sh[i].sh_size)) continue;
+        if (!sh_elf_range_mapped(img, str_addr, (size_t)sh[sh[i].sh_link].sh_size)) continue;
+        const ElfW(Sym)* syms = (const ElfW(Sym)*)sym_addr;
+        const char* strs = (const char*)str_addr;
+        size_t n = (size_t)sh[i].sh_size / (size_t)sh[i].sh_entsize;
+        size_t k;
+        for (k = 1; k < n; k++) {
+            if (!sh_elf_symbol_ok(&syms[k])) continue;
+            if (strcmp(strs + syms[k].st_name, sym) != 0) continue;
+            return img->bias + (uintptr_t)syms[k].st_value;
+        }
+    }
+    return 0;
+}
+
+int64_t sh_elf_lookup(const char* lib, const char* sym, const char* ver) {
+    sh_elf_image img;
+    sh_elf_dyn d;
+    if (!sh_elf_image_load(lib, &img)) return 0;
+    if (sh_elf_dyn_init(&img, &d)) {
+        uintptr_t p = sh_elf_dyn_lookup(&img, &d, sym, ver);
+        if (p) return (int64_t)p;
+    }
+    return (int64_t)sh_elf_symtab_lookup(&img, sym);
+}
+
+int64_t sh_elf_got_slot(const char* lib, const char* sym) {
+    sh_elf_image img;
+    sh_elf_dyn d;
+    if (!sh_elf_image_load(lib, &img)) return 0;
+    if (!sh_elf_dyn_init(&img, &d) || !d.jmprel || !d.pltrelsz) return 0;
+    size_t i;
+    if (d.pltrel == DT_RELA) {
+        const ElfW(Rela)* r = (const ElfW(Rela)*)(uintptr_t)d.jmprel;
+        size_t n = d.pltrelsz / sizeof(ElfW(Rela));
+        for (i = 0; i < n; i++) {
+            size_t idx = (size_t)SH_ELF_R_SYM(r[i].r_info);
+            if (idx >= d.symcount) continue;
+            if (strcmp(d.strtab + d.symtab[idx].st_name, sym) != 0) continue;
+            return (int64_t)(uintptr_t)sh_elf_dyn_ptr(&img, r[i].r_offset);
+        }
+    } else {
+        const ElfW(Rel)* r = (const ElfW(Rel)*)(uintptr_t)d.jmprel;
+        size_t n = d.pltrelsz / sizeof(ElfW(Rel));
+        for (i = 0; i < n; i++) {
+            size_t idx = (size_t)SH_ELF_R_SYM(r[i].r_info);
+            if (idx >= d.symcount) continue;
+            if (strcmp(d.strtab + d.symtab[idx].st_name, sym) != 0) continue;
+            return (int64_t)(uintptr_t)sh_elf_dyn_ptr(&img, r[i].r_offset);
+        }
+    }
+    return 0;
+}
+
+int64_t sh_elf_got_slot_for_addr(const char* lib, int64_t addr) {
+    sh_elf_image img;
+    sh_elf_dyn d;
+    if (!sh_elf_image_load(lib, &img)) return 0;
+    if (!sh_elf_dyn_init(&img, &d) || !d.jmprel || !d.pltrelsz) return 0;
+    size_t i;
+    if (d.pltrel == DT_RELA) {
+        const ElfW(Rela)* r = (const ElfW(Rela)*)(uintptr_t)d.jmprel;
+        size_t n = d.pltrelsz / sizeof(ElfW(Rela));
+        for (i = 0; i < n; i++) {
+            uintptr_t* slot = (uintptr_t*)sh_elf_dyn_ptr(&img, r[i].r_offset);
+            if (*slot == (uintptr_t)addr) return (int64_t)(uintptr_t)slot;
+        }
+    } else {
+        const ElfW(Rel)* r = (const ElfW(Rel)*)(uintptr_t)d.jmprel;
+        size_t n = d.pltrelsz / sizeof(ElfW(Rel));
+        for (i = 0; i < n; i++) {
+            uintptr_t* slot = (uintptr_t*)sh_elf_dyn_ptr(&img, r[i].r_offset);
+            if (*slot == (uintptr_t)addr) return (int64_t)(uintptr_t)slot;
+        }
+    }
+    return 0;
+}
+
+int64_t sh_elf_got_lookup(const char* lib, const char* sym) {
+    int64_t slot = sh_elf_got_slot(lib, sym);
+    if (!slot) return 0;
+    return (int64_t)(*(uintptr_t*)(uintptr_t)slot);
+}
+
+uint8_t sh_elf_contains(int64_t addr) {
+    uintptr_t want = (uintptr_t)addr;
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    char line[4096];
+    int found = 0;
+    while (fgets(line, (int)sizeof(line), f)) {
+        unsigned long start = 0, end = 0;
+        if (sscanf(line, "%lx-%lx", &start, &end) == 2) {
+            if (want >= (uintptr_t)start && want < (uintptr_t)end) { found = 1; break; }
+        }
+    }
+    fclose(f);
+    return (uint8_t)found;
+}
+
+int64_t sh_elf_module_base(const char* lib) { return (int64_t)sh_elf_map_start(lib); }
+
+#else
+
+const char* sh_elf_status(void) { return "E_HOOK_UNSUPPORTED_FMT"; }
+int64_t sh_elf_lookup(const char* lib, const char* sym, const char* ver) {
+    (void)lib; (void)sym; (void)ver; return 0;
+}
+int64_t sh_elf_got_lookup(const char* lib, const char* sym) {
+    (void)lib; (void)sym; return 0;
+}
+uint8_t sh_elf_contains(int64_t addr) { (void)addr; return 0; }
+int64_t sh_elf_module_base(const char* lib) { (void)lib; return 0; }
+
+#endif
+}
+
+bind C fun sh_elf_lookup(lib: cstr, sym: cstr, ver: cstr): i64
+bind C fun sh_elf_got_lookup(lib: cstr, sym: cstr): i64
+bind C fun sh_elf_got_slot(lib: cstr, sym: cstr): i64
+bind C fun sh_elf_got_slot_for_addr(lib: cstr, addr: i64): i64
+bind C fun sh_elf_contains(addr: i64): bool
+bind C fun sh_elf_module_base(lib: cstr): i64
+bind C fun sh_elf_status(): cstr
+
+/// Self-resolve `sym` (optionally versioned) inside `lib` from ELF tables.
+pub fun elfLookup(lib: str, sym: str, ver: str): i64 =>
+    sh_elf_lookup(lib.toCStr(), sym.toCStr(), ver.toCStr()) as i64
+
+/// Resolve through the PLT/GOT relocation slot.
+pub fun elfGotLookup(lib: str, sym: str): i64 =>
+    sh_elf_got_lookup(lib.toCStr(), sym.toCStr()) as i64
+
+/// Address of the PLT/GOT slot for `sym`, or 0.
+pub fun elfGotSlot(lib: str, sym: str): i64 =>
+    sh_elf_got_slot(lib.toCStr(), sym.toCStr()) as i64
+
+/// Address of the PLT/GOT slot currently holding `addr`, or 0.
+pub fun elfGotSlotForAddr(lib: str, addr: i64): i64 =>
+    sh_elf_got_slot_for_addr(lib.toCStr(), addr) as i64
+
+/// True when `addr` falls inside any mapped module.
+pub fun elfContains(addr: i64): bool => sh_elf_contains(addr)
+
+/// Load address of `lib` from /proc/self/maps, or 0.
+pub fun elfModuleBase(lib: str): i64 => sh_elf_module_base(lib.toCStr()) as i64
+
+/// ELF backend status: "" after a hit, E_HOOK_RESOLVE when not found,
+/// E_HOOK_UNSUPPORTED_FMT when this build has no ELF support.
+pub fun elfStatus(): str => fromCStr(sh_elf_status())

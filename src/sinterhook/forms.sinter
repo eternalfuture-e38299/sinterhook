@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// Form layer: before / after / around / condition / pipeline / onion entry
+// points built on the inline mechanism.
+//
+// A form hook keeps a C replacement (same signature as the target, the caller
+// is responsible for that, like API) and a `Sig` used only for validation.
+// The trampoline itself never sees a signature: arguments still travel through
+// the native integer registers, so a `Sig` with more than four integer
+// arguments, floating-point arguments or a struct return is rejected here.
+module sinterhook.forms
+
+import std
+import sinterhook.sig
+import sinterhook.backend.slot
+
+const FORM_ID_BASE: i64 = 3000
+
+// Form codes understood by the backend thunks.
+const FORM_BEFORE: i64 = 0
+const FORM_AFTER: i64 = 1
+const FORM_AROUND: i64 = 2
+const FORM_CONDITION: i64 = 3
+const FORM_PIPELINE: i64 = 4
+const FORM_ONION: i64 = 5
+
+// --- signature validation --------------------------------------------------
+
+fun validateSig(sig: Sig): void {
+    if sig.isVariadic() {
+        eprintln("warning[W_HOOK_VARARG]: variadic target, only fixed arguments are guaranteed")
+    }
+    if sig.abiCode != hostAbi() {
+        throw "error[E_HOOK_UNSUPPORTED_API]: signature ABI does not match the host calling convention"
+    }
+    if sig.argCount() > 4 {
+        throw "error[E_HOOK_UNSUPPORTED_API]: more than four register arguments are not bridged yet"
+    }
+    var i = 0
+    while i < sig.argCount() {
+        val code = sig.argCodeAt(i)
+        if !isIntGroup(code) || code == ARG_STRUCT || code == ARG_VARARG {
+            throw "error[E_HOOK_UNSUPPORTED_API]: floating, vector, struct or variadic arguments are not bridged yet"
+        }
+        i = i + 1
+    }
+    if sig.ret == RetKind.Float || sig.ret == RetKind.StructByPtr {
+        throw "error[E_HOOK_UNSUPPORTED_API]: floating or struct returns are not bridged yet"
+    }
+}
+
+// --- snapshot registration (P11.2) -----------------------------------------
+// The replacement has the C signature `int64_t (*)(void* snap)` and uses the
+// sh_snap_* accessors.  Integer and floating-point registers are bridged.
+
+fun validateSnapSig(sig: Sig): void {
+    if sig.isVariadic() {
+        eprintln("warning[W_HOOK_VARARG]: variadic target, only fixed arguments are guaranteed")
+    }
+    if vfpStatus() == 0 {
+        eprintln("warning[W_HOOK_VFP_UNAVAILABLE]: no VFP detected, falling back to base AAPCS")
+    }
+    if sig.abiCode != hostAbi() {
+        // Microsoft x64 is bridged when running on an x86_64 host.
+        if !(sig.abiCode == ABI_MICROSOFT_X64 && hostAbi() == ABI_SYSV) {
+            throw "error[E_HOOK_UNSUPPORTED_API]: signature ABI does not match the host calling convention"
+        }
+    }
+    if sig.argCount() > 8 {
+        throw "error[E_HOOK_UNSUPPORTED_API]: more than eight register arguments are not bridged yet"
+    }
+    var i = 0
+    while i < sig.argCount() {
+        val code = sig.argCodeAt(i)
+        if code == ARG_VEC || code == ARG_STRUCT || code == ARG_VARARG {
+            throw "error[E_HOOK_UNSUPPORTED_API]: vector, struct or variadic arguments are not bridged yet"
+        }
+        i = i + 1
+    }
+    if sig.ret == RetKind.StructByPtr || sig.ret == RetKind.StructByVal {
+        throw "error[E_HOOK_UNSUPPORTED_API]: struct returns are not bridged through the snapshot yet"
+    }
+    if hostAbi() == ABI_CDECL && sig.ret == RetKind.Float {
+        throw "error[E_HOOK_UNSUPPORTED_API]: floating-point returns are not bridged on i386 yet"
+    }
+}
+
+fun registerSnap(form: i64, target: cfnptr, replace: cfnptr, sig: Sig): i64 {
+    validateSnapSig(sig)
+    var retFp = 0
+    if sig.ret == RetKind.Float {
+        retFp = 1
+    }
+    val slot = formInstallSnap(target, replace, form, sig.sigKey(), retFp, if sig.abiCode == ABI_MICROSOFT_X64 { 1 } else { 0 })
+    if slot == -1 {
+        throw "error[E_HOOK_LIMIT]: no native slot available for the snapshot hook"
+    }
+    if slot < 0 {
+        throw "error[E_HOOK_UNFIXABLE]: inline patch is not relocatable at target"
+    }
+    // Per-argument 2-bit code for the soft-float ARM orig call:
+    // 1 = F32 (one core register), 2 = F64 (two core registers).
+    var fpMask: i64 = 0
+    var unit: i64 = 1
+    var i = 0
+    while i < sig.argCount() {
+        val code = sig.argCodeAt(i)
+        if code == ARG_F32 {
+            fpMask = fpMask + unit
+        } else if code == ARG_F64 {
+            fpMask = fpMask + unit * 2
+        }
+        unit = unit * 4
+        i = i + 1
+    }
+    slotSetFpMask(slot, fpMask)
+    ret FORM_ID_BASE + slot
+}
+
+/// Snapshot `before`: read or rewrite any argument register before the target.
+pub fun hookBeforeSnap(target: cfnptr, replace: cfnptr, sig: Sig): i64 =>
+    registerSnap(FORM_BEFORE, target, replace, sig)
+
+/// Snapshot `after`: the target runs first, then the replacement sees the result.
+pub fun hookAfterSnap(target: cfnptr, replace: cfnptr, sig: Sig): i64 =>
+    registerSnap(FORM_AFTER, target, replace, sig)
+
+/// Snapshot `around`: the replacement decides whether to call `sh_snap_call_orig`.
+pub fun hookAroundSnap(target: cfnptr, replace: cfnptr, sig: Sig): i64 =>
+    registerSnap(FORM_AROUND, target, replace, sig)
+
+// --- registration ----------------------------------------------------------
+
+fun register(form: i64, target: cfnptr, replace: cfnptr, sigKey: i64): i64 {
+    val slot = formInstallKey(target, replace, form, sigKey)
+    if slot == -1 {
+        throw "error[E_HOOK_LIMIT]: no native slot available for the form hook"
+    }
+    if slot < 0 {
+        throw "error[E_HOOK_UNFIXABLE]: inline patch is not relocatable at target"
+    }
+    ret FORM_ID_BASE + slot
+}
+
+/// Address of the dispatch thunk backing a form hook.  Registrations that
+/// share a signature on the same target share one thunk.
+pub fun formThunkAddr(id: i64): i64 {
+    val slot = id - FORM_ID_BASE
+    if slot < 0 {
+        ret 0
+    }
+    ret formThunk(slot)
+}
+
+/// Remove a form hook.  Form hooks must be removed in reverse registration
+/// order because every registration patches on top of the previous one.
+pub fun unhookForm(id: i64): bool {
+    val slot = id - FORM_ID_BASE
+    if slot < 0 {
+        ret false
+    }
+    ret formUninstall(slot) == 0
+}
+
+// --- six entry points ------------------------------------------------------
+
+/// Run `replace(args)` before the target, then the target itself.
+pub fun hookBefore(target: cfnptr, replace: cfnptr): i64 =>
+    register(FORM_BEFORE, target, replace, 0)
+
+/// Run the target, then `replace(args, ret)`; its result becomes the return.
+pub fun hookAfter(target: cfnptr, replace: cfnptr, sig: Sig): i64 {
+    validateSig(sig)
+    ret register(FORM_AFTER, target, replace, sig.sigKey())
+}
+
+/// `replace(args, orig)` takes over completely, including calling `orig`.
+pub fun hookAround(target: cfnptr, replace: cfnptr, sig: Sig): i64 {
+    validateSig(sig)
+    ret register(FORM_AROUND, target, replace, sig.sigKey())
+}
+
+/// `replace(args)` decides: non-zero runs the target, zero skips it (returns 0).
+pub fun hookCondition(target: cfnptr, replace: cfnptr): i64 =>
+    register(FORM_CONDITION, target, replace, 0)
+
+/// Several `before` hooks chained in registration/priority order.
+pub fun hookPipeline(target: cfnptr, replace: cfnptr): i64 =>
+    register(FORM_PIPELINE, target, replace, 0)
+
+/// Several `around` hooks nested: prologues in order, epilogues in reverse.
+pub fun hookOnion(target: cfnptr, replace: cfnptr): i64 =>
+    register(FORM_ONION, target, replace, 0)

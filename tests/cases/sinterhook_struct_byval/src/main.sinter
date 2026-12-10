@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eternalfuture-e38299
+
+// P10.1/P10.2: aggregates cross the inline entry untouched.  The 24-byte
+// struct returns through the hidden pointer (AArch64 x8, ARM32 r0, x86_64 rdi),
+// the two-double struct is an HFA returning in v0/v1.  The replacement has the
+// target's own signature, so no fixed 4xi64 dispatch is involved.
+module sinterhook_struct_byval
+
+import std
+import sinterhook.compat
+
+embed C {
+#include <stdint.h>
+
+typedef struct { int64_t a; int64_t b; int64_t c; } sh_triple;
+typedef struct { double x; double y; } sh_hfa;
+
+static sh_triple (*sh_triple_orig)(sh_triple, int64_t);
+static sh_hfa (*sh_hfa_orig)(sh_hfa, double);
+
+__attribute__((noinline)) sh_triple sh_triple_target(sh_triple p, int64_t k) {
+    volatile int64_t bump = k;
+    p.a += bump;
+    p.b += bump * 2;
+    p.c += bump * 3;
+    return p;
+}
+
+__attribute__((noinline)) sh_triple sh_triple_replace(sh_triple p, int64_t k) {
+    sh_triple q = sh_triple_orig(p, k);
+    q.a += 1000;
+    q.b += 2000;
+    q.c += 3000;
+    return q;
+}
+
+__attribute__((noinline)) sh_hfa sh_hfa_target(sh_hfa p, double d) {
+    volatile double vy = p.y;
+    p.x = p.x + d;
+    p.y = vy + d;
+    return p;
+}
+
+__attribute__((noinline)) sh_hfa sh_hfa_replace(sh_hfa p, double d) {
+    sh_hfa q = sh_hfa_orig(p, d);
+    q.x *= 10.0;
+    q.y *= 10.0;
+    return q;
+}
+
+int64_t sh_triple_target_addr(void) { return (int64_t)(uintptr_t)&sh_triple_target; }
+int64_t sh_triple_replace_addr(void) { return (int64_t)(uintptr_t)&sh_triple_replace; }
+int64_t sh_hfa_target_addr(void) { return (int64_t)(uintptr_t)&sh_hfa_target; }
+int64_t sh_hfa_replace_addr(void) { return (int64_t)(uintptr_t)&sh_hfa_replace; }
+
+void sh_set_triple_orig(int64_t p) {
+    sh_triple_orig = (sh_triple (*)(sh_triple, int64_t))(uintptr_t)p;
+}
+
+void sh_set_hfa_orig(int64_t p) {
+    sh_hfa_orig = (sh_hfa (*)(sh_hfa, double))(uintptr_t)p;
+}
+
+// Returns a bit per field: bit0 a/x, bit1 b/y, bit2 c.
+int64_t sh_triple_check(int64_t a, int64_t b, int64_t c, int64_t k,
+                        int64_t ea, int64_t eb, int64_t ec) {
+    sh_triple p;
+    p.a = a; p.b = b; p.c = c;
+    sh_triple q = sh_triple_target(p, k);
+    int64_t m = 0;
+    if (q.a == ea) m |= 1;
+    if (q.b == eb) m |= 2;
+    if (q.c == ec) m |= 4;
+    return m;
+}
+
+int64_t sh_hfa_check(int64_t hooked) {
+    sh_hfa p;
+    p.x = 2.0;
+    p.y = 3.0;
+    sh_hfa q = sh_hfa_target(p, 1.5);
+    double ex = hooked ? 35.0 : 3.5;
+    double ey = hooked ? 45.0 : 4.5;
+    int64_t m = 0;
+    if (q.x == ex) m |= 1;
+    if (q.y == ey) m |= 2;
+    return m;
+}
+}
+
+bind C fun sh_triple_target_addr(): i64
+bind C fun sh_triple_replace_addr(): i64
+bind C fun sh_hfa_target_addr(): i64
+bind C fun sh_hfa_replace_addr(): i64
+bind C fun sh_set_triple_orig(p: i64): void
+bind C fun sh_set_hfa_orig(p: i64): void
+bind C fun sh_triple_check(a: i64, b: i64, c: i64, k: i64, ea: i64, eb: i64, ec: i64): i64
+bind C fun sh_hfa_check(hooked: i64): i64
+
+fun main(): i64 {
+    // 24-byte struct argument and hidden-pointer return.
+    val id = hook(sh_triple_target_addr() as cfnptr, sh_triple_replace_addr() as cfnptr)
+    sh_set_triple_orig(origOf(id) as i64)
+    val m = sh_triple_check(1, 2, 3, 5, 1006, 2012, 3018)
+    println("triple-a=" + (m & 1))
+    println("triple-b=" + ((m >> 1) & 1))
+    println("triple-c=" + ((m >> 2) & 1))
+    println("triple-unhook=" + unhook(id))
+    val m2 = sh_triple_check(1, 2, 3, 5, 6, 12, 18)
+    println("triple-after-a=" + (m2 & 1))
+    println("triple-after-b=" + ((m2 >> 1) & 1))
+    println("triple-after-c=" + ((m2 >> 2) & 1))
+
+    // HFA: two doubles in v0/v1 (AArch64) or xmm0/xmm1 (SysV).
+    val id2 = hook(sh_hfa_target_addr() as cfnptr, sh_hfa_replace_addr() as cfnptr)
+    sh_set_hfa_orig(origOf(id2) as i64)
+    val h = sh_hfa_check(1)
+    println("hfa-x=" + (h & 1))
+    println("hfa-y=" + ((h >> 1) & 1))
+    println("hfa-unhook=" + unhook(id2))
+    val h2 = sh_hfa_check(0)
+    println("hfa-after-x=" + (h2 & 1))
+    println("hfa-after-y=" + ((h2 >> 1) & 1))
+    ret 0
+}

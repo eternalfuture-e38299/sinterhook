@@ -1,0 +1,119 @@
+module sinterhook_form_layer
+
+import std
+import sinterhook
+import sinterhook.forms
+import sinterhook.sig
+import sinterhook.backend.slot
+
+embed C {
+#include <stdint.h>
+
+__attribute__((noinline)) int64_t sh_form_target(int64_t x) {
+    volatile int64_t v = x + 1;
+    return v;
+}
+
+static int64_t sh_form_seen;
+static int64_t sh_form_pipeline_hits;
+
+int64_t sh_form_before4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    sh_form_seen = a0;
+    return 0;
+}
+
+int64_t sh_form_after5(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t r) {
+    (void)a0; (void)a1; (void)a2; (void)a3;
+    return r + 10;
+}
+
+int64_t sh_form_around5(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t orig) {
+    (void)a1; (void)a2; (void)a3;
+    if (a0 > 100) return 99;
+    return ((int64_t (*)(int64_t))(uintptr_t)orig)(a0) * 2;
+}
+
+int64_t sh_form_cond4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    (void)a1; (void)a2; (void)a3;
+    return a0 >= 0 ? 1 : 0;
+}
+
+int64_t sh_form_pipe4(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
+    (void)a0; (void)a1; (void)a2; (void)a3;
+    sh_form_pipeline_hits++;
+    return 0;
+}
+
+int64_t sh_form_onion5(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t orig) {
+    (void)a1; (void)a2; (void)a3;
+    return ((int64_t (*)(int64_t))(uintptr_t)orig)(a0) + 1;
+}
+
+int64_t sh_form_seen_get(void) { return sh_form_seen; }
+int64_t sh_form_pipeline_get(void) { return sh_form_pipeline_hits; }
+}
+
+bind C fun sh_form_target(x: i64): i64
+bind C fun sh_form_before4(a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_form_after5(a0: i64, a1: i64, a2: i64, a3: i64, r: i64): i64
+bind C fun sh_form_around5(a0: i64, a1: i64, a2: i64, a3: i64, orig: i64): i64
+bind C fun sh_form_cond4(a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_form_pipe4(a0: i64, a1: i64, a2: i64, a3: i64): i64
+bind C fun sh_form_onion5(a0: i64, a1: i64, a2: i64, a3: i64, orig: i64): i64
+bind C fun sh_form_seen_get(): i64
+bind C fun sh_form_pipeline_get(): i64
+
+fun sig1(): Sig {
+    val s = Sig(RetKind.Int, hostAbi())
+    s.addArg(ARG_INT)
+    ret s
+}
+
+typealias TargetFn = (i64) -> i64
+
+fun main(): void {
+    val target = sh_form_target as cfnptr
+    val fp = sh_form_target as TargetFn
+
+    val b = hookBefore(target, sh_form_before4 as cfnptr)
+    println("before=" + fp(5) + " seen=" + sh_form_seen_get())
+    println("unhook-before=" + unhookForm(b))
+    println("after-unhook=" + fp(5))
+
+    val a = hookAfter(target, sh_form_after5 as cfnptr, sig1())
+    println("after=" + fp(5))
+    val a2 = hookAfter(target, sh_form_after5 as cfnptr, sig1())
+    println("after-layered=" + fp(5))
+    println("after-thunk-same=" + (formThunkAddr(a) == formThunkAddr(a2)))
+    println("unhook-after2=" + unhookForm(a2))
+    println("unhook-after=" + unhookForm(a))
+
+    val ar = hookAround(target, sh_form_around5 as cfnptr, sig1())
+    println("around=" + fp(5))
+    println("unhook-around=" + unhookForm(ar))
+
+    val ar2 = hookAround(target, sh_form_around5 as cfnptr, sig1())
+    println("around-skip=" + fp(101))
+    println("unhook-around2=" + unhookForm(ar2))
+
+    val c = hookCondition(target, sh_form_cond4 as cfnptr)
+    println("cond=" + fp(5))
+    println("unhook-cond=" + unhookForm(c))
+
+    val c2 = hookCondition(target, sh_form_cond4 as cfnptr)
+    println("cond-skip=" + fp(-5))
+    println("unhook-cond2=" + unhookForm(c2))
+
+    val p1 = hookPipeline(target, sh_form_pipe4 as cfnptr)
+    val p2 = hookPipeline(target, sh_form_pipe4 as cfnptr)
+    println("pipeline=" + fp(5) + " hits=" + sh_form_pipeline_get())
+    println("pipeline-thunk-same=" + (formThunkAddr(p1) == formThunkAddr(p2)))
+    println("unhook-p2=" + unhookForm(p2))
+    println("unhook-p1=" + unhookForm(p1))
+
+    val o1 = hookOnion(target, sh_form_onion5 as cfnptr)
+    val o2 = hookOnion(target, sh_form_onion5 as cfnptr)
+    println("onion=" + fp(5))
+    println("unhook-o2=" + unhookForm(o2))
+    println("unhook-o1=" + unhookForm(o1))
+}

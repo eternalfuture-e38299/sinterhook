@@ -1,0 +1,28 @@
+module sinterhook_resolve_pe_wine
+
+import std
+import sinterhook.resolve.pe
+import sinterhook.resolve.fallback
+
+fun tf(b: bool): str {
+    if b { ret "true" }
+    ret "false"
+}
+
+fun main(): void {
+    val base = peModuleBase("kernel32.dll")
+    println("kernel32-base-nonzero=" + tf(base != 0))
+
+    val p = peLookup("kernel32.dll", "AddVectoredExceptionHandler", "")
+    val q = fallbackLookup("kernel32.dll", "AddVectoredExceptionHandler")
+    val r = fallbackLookup("ntdll.dll", "RtlAddVectoredExceptionHandler")
+    println("forwarder-nonzero=" + tf(p != 0))
+    println("forwarder-eq-kernel32=" + tf(p == q))
+    println("forwarder-eq-ntdll=" + tf(p == r))
+    println("forwarder-in-ntdll=" + tf(peAddrInModule("ntdll.dll", p)))
+    println("forwarder-not-in-kernel32=" + tf(!peAddrInModule("kernel32.dll", p)))
+
+    val slot = peIatSlot("kernel32.dll", "RtlAllocateHeap")
+    println("iat-slot-nonzero=" + tf(slot != 0))
+    println("iat-slot-in-kernel32=" + tf(peAddrInModule("kernel32.dll", slot)))
+}

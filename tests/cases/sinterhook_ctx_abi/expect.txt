@@ -1,0 +1,5 @@
+abi=SysV
+farg=ok
+stack=42
+retptr=1234
+ret=10
